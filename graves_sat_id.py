@@ -511,11 +511,70 @@ class Matcher:
         self.geo = geo
         self._pf = {}
         self._pf_ver = -1
+        self._curve_cache = {}
+        self._curve_cache_bytes = 0
+        self._curve_cache_ver = -1
+        self._curve_cache_limit = 8
+        self._curve_cache_max_bytes = 64 * 1024 * 1024
 
     def reset(self, geo=None):
         if geo is not None:
             self.geo = geo
         self._pf.clear()
+        self._curve_cache.clear()
+        self._curve_cache_bytes = 0
+        self._curve_cache_ver = -1
+
+    def _doppler_grid(self, idx, tg, zone_only):
+        """Return cached SGP4 Doppler curves, extending an open track's grid as needed."""
+        if self._curve_cache_ver != self.cat.version:
+            self._curve_cache.clear()
+            self._curve_cache_bytes = 0
+            self._curve_cache_ver = self.cat.version
+
+        idx_key = np.ascontiguousarray(idx, dtype=np.int64).tobytes()
+        key = (self.cat.version, idx_key, float(tg[0]), bool(zone_only))
+        entry = self._curve_cache.pop(key, None)
+        if entry is None:
+            sa = self.cat.subset(idx)
+            nvalid = 0
+            capacity = max(16, len(tg))
+            fd = np.empty((len(idx), capacity), dtype=np.float64)
+        else:
+            sa, fd, nvalid = entry
+            self._curve_cache_bytes -= fd.nbytes
+
+        if nvalid < len(tg):
+            needed = len(tg)
+            if needed > fd.shape[1]:
+                capacity = max(needed, int(fd.shape[1] * 1.5))
+                grown = np.empty((len(idx), capacity), dtype=np.float64)
+                if nvalid:
+                    grown[:, :nvalid] = fd[:, :nvalid]
+                fd = grown
+
+            r, v, ok = propagate(sa, tg[nvalid:needed])
+            chunk, _, _ = bistatic_doppler(r, v, self.geo)
+            _, el_rg, _ = az_el(r, self.geo.rx, self.geo.Mrx)
+            ok &= el_rg > -1.0
+            if zone_only:
+                az_tg, el_tg, _ = az_el(r, self.geo.tx, self.geo.Mtx)
+                ok &= ((el_tg >= GRAVES_EL[0] - 8) & (el_tg <= GRAVES_EL[1] + 8)
+                       & (az_tg >= GRAVES_AZ[0] - 8) & (az_tg <= GRAVES_AZ[1] + 8))
+            fd[:, nvalid:needed] = np.where(ok, chunk, np.nan)
+            nvalid = needed
+
+        if fd.nbytes <= self._curve_cache_max_bytes:
+            self._curve_cache[key] = (sa, fd, nvalid)
+            self._curve_cache_bytes += fd.nbytes
+            while (len(self._curve_cache) > self._curve_cache_limit
+                   or self._curve_cache_bytes > self._curve_cache_max_bytes):
+                oldest = next(iter(self._curve_cache))
+                # Plain dicts preserve insertion order on supported Python versions.
+                _, old_fd, _ = self._curve_cache.pop(oldest)
+                self._curve_cache_bytes -= old_fd.nbytes
+
+        return sa, fd[:, :len(tg)]
 
     def prefilter(self, t):
         if self.cat.sa is None or self.geo is None:
@@ -581,7 +640,6 @@ class Matcher:
         if len(idx) == 0:
             return res
 
-        sa = self.cat.subset(idx)
         long_tr = meas["span"] >= LONG_SPAN_S and meas["n"] >= LONG_MIN_PTS
         res["long"] = bool(long_tr)
         learned = cfg.get("learned_offset")
@@ -594,17 +652,7 @@ class Matcher:
         f = f - (float(learned) if learned is not None else 0.0)
 
         tg = np.arange(t0 - maxdt - 2.0, t1 + maxdt + 3.0, 1.0)
-        r, v, ok = propagate(sa, tg)
-        fd, _, _ = bistatic_doppler(r, v, self.geo)
-        ok = ok.copy()
-        _, el_rg, _ = az_el(r, self.geo.rx, self.geo.Mrx)
-        ok &= el_rg > -1.0
-        if cfg.get("zone_only", True):
-            # GRAVES'in o anda aydınlatabileceği bölge (+8° pay) dışındaki noktalar hiç eşleşemez
-            az_tg, el_tg, _ = az_el(r, self.geo.tx, self.geo.Mtx)
-            ok &= ((el_tg >= GRAVES_EL[0] - 8) & (el_tg <= GRAVES_EL[1] + 8)
-                   & (az_tg >= GRAVES_AZ[0] - 8) & (az_tg <= GRAVES_AZ[1] + 8))
-        fd = np.where(ok, fd, np.nan)
+        sa, fd = self._doppler_grid(idx, tg, cfg.get("zone_only", True))
 
         ns = len(idx)
         b_sc = np.full(ns, np.inf)
