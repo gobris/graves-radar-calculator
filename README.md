@@ -1,6 +1,10 @@
 # GRAVES Uydu Yankı Tanımlayıcı
 
-IC-705'in USB sesinden GRAVES (143.050 MHz) yansımalarını canlı dinler. Şelalede Doppler izlerini çıkarır
+GRAVES’in 143.050 MHz taşıyıcısı çevresindeki yankıları SSB modunda dinleyip sesi bilgisayara verebilen herhangi bir VHF alıcıyla çalışır. Alıcının dahili USB ses aygıtı veya bilgisayarın ses kartına bağlanan analog ses çıkışı kullanılabilir.
+
+Yankıların algılanması, ses girişinde yeterli sinyal/gürültü oranı elde edilmesine bağlıdır. Antenin kazancı ve yönü, istasyonun GRAVES’e uzaklığı ve uydu geçişinin geometrisi alımı etkiler. Uygun bir LNA, özellikle besleme hattı kaybının yüksek olduğu kurulumlarda zayıf yankıların alınmasına yardımcı olabilir.
+
+Program, alınan yankıların şelalede Doppler izlerini çıkarır
 ve her izi TLE kataloğundaki bütün cisimlerin tahmini **bistatik** Doppler eğrisiyle karşılaştırır.
 Uyan cisimleri aday olarak listeler, uymayanları **UNKNOWN** olarak gösterir.
 
@@ -9,10 +13,10 @@ Uyan cisimleri aday olarak listeler, uymayanları **UNKNOWN** olarak gösterir.
 2. Klasörde `baslat.bat`'a çift tıklayın. Paketleri kurar ve programı açar.
 3. Saat senkronu önemli: Windows saatinin NTP ile doğru olduğundan emin olun (~0.1 s yeterli).
 
-## IC-705 ayarı
+## Alıcı ve ses girişi ayarı
 - Mod **USB**, örnek: telsiz **143.048.50** → 1500 Hz ses = 0 Hz Doppler.
-- Filtreyi en geniş SSB değerine açın (FIL1, ~3.6 kHz). AGC kapalı/yavaş, NB/NR kapalı.
-- Ses kartı listesinde "USB Audio CODEC" girişini seçin (MME veya WASAPI, 48000 Hz).
+- Filtreyi en geniş SSB değerine açın (IC-705 örneği: FIL1, ~3.6 kHz). AGC kapalı/yavaş, NB/NR kapalı.
+- Ses kartı listesinde alıcının bağlı olduğu girişi seçin. IC-705 için bu giriş genellikle "USB Audio CODEC" olarak görünür. Windows’ta MME veya WASAPI ile 48000 Hz deneyebilirsiniz.
 
 ## Parametreler
 | Alan | Anlamı |
