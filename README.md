@@ -14,7 +14,7 @@ Uyan cisimleri aday olarak listeler, uymayanları **UNKNOWN** olarak gösterir.
 3. Saat senkronu önemli: Windows saatinin NTP ile doğru olduğundan emin olun (~0.1 s yeterli).
 
 ## Alıcı ve ses girişi ayarı
-- Mod **USB**, örnek: telsiz **143.048.50** → 1500 Hz ses = 0 Hz Doppler.
+- Mod **USB**, örnek: telsiz **143.049 MHz** → 1000 Hz ses = 0 Hz Doppler (nominal 143.050 MHz taşıyıcıya göre). Programda alıcı frekansını **143.049 MHz** olarak girin.
 - Filtreyi en geniş SSB değerine açın (IC-705 örneği: FIL1, ~3.6 kHz). AGC kapalı/yavaş, NB/NR kapalı.
 - Ses kartı listesinde alıcının bağlı olduğu girişi seçin. IC-705 için bu giriş genellikle "USB Audio CODEC" olarak görünür. Windows’ta MME veya WASAPI ile 48000 Hz deneyebilirsiniz.
 
