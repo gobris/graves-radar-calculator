@@ -4,7 +4,8 @@
 GRAVES Uydu Yankı Tanımlayıcı  (graves_sat_id.py)
 =================================================
 
-IC-705 (veya herhangi bir alıcı) USB ses çıkışından GRAVES (143.050 MHz) uydu
+143.050 MHz çevresini SSB modunda dinleyebilen bir VHF alıcının bilgisayara
+aktardığı sesten GRAVES uydu
 yansımalarını canlı dinler, şelale üzerinde Doppler izlerini çıkarır ve
 TLE kataloğundaki tüm cisimlerin tahmini bistatik Doppler eğrileriyle
 karşılaştırarak olası adayları listeler. Eşleşmeyen izler UNKNOWN olarak
@@ -1878,7 +1879,7 @@ class App:
         try:
             self.engine.start(self.cfg, idx)
         except Exception as e:
-            messagebox.showerror("Başlatılamadı", f"{e}\n\nİpucu: MME veya WASAPI altındaki IC-705 girişini "
+            messagebox.showerror("Başlatılamadı", f"{e}\n\nİpucu: MME veya WASAPI altında alıcının bağlı olduğu ses girişini "
                                                   f"ve 48000 Hz'i deneyin.")
             return
         self.im = None
