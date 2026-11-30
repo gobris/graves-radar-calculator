@@ -2,7 +2,7 @@
 
 ## Proje
 
-GRAVES (143.050 MHz) yansımalarını alıcı sesinden algılayan ve TLE kataloğuyla bistatik Doppler eşleştirmesi yapan Python masaüstü uygulaması. Arayüz ve kullanıcı dokümanları Türkçedir.
+GRAVES (143.050 MHz) yansımalarını alıcı sesinden algılayan ve TLE kataloğuyla bistatik Doppler eşleştirmesi yapan Python masaüstü uygulaması. Alıcının 143.050 MHz çevresini SSB modunda dinleyebilmesi ve sesi bilgisayara aktarabilmesi yeterlidir. IC-705 bir kurulum örneğidir. Arayüz ve kullanıcı dokümanları Türkçedir.
 
 ## Dosyalar
 
