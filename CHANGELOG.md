@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-### Implemented
+## 1.1 — 2026-12-01
+
+- Added an optional −6 dB antenna beam filter for predicted curves and labels, with separate horizontal and vertical overlay beamwidths.
+- Kept horizontal and vertical scrolling for the detected-satellite table and added a vertical scrollbar to its Details tab.
+
+### Earlier changes in this release
 
 - Added a horizontal scrollbar to the satellite results table so all columns are reachable on smaller screens.
 
@@ -21,7 +26,6 @@
 
 ### Planned
 
-- **Antenna beam filter for predictions.** Add an optional waterfall filter using the configured receiver antenna pattern, with a relative gain cutoff of −6 dB as the starting value. Draw only the portions of predicted tracks that meet the cutoff and omit tracks that never enter the beam. Apply the filter only to predicted curves and labels so echo detection and catalog matching still consider signals received through sidelobes. Support separate horizontal and vertical beamwidths when available.
 
 - **Prediction overlay.** Verify the existing visibility toggle and display limit during replay, independently of echo matching.
 - **Faster identification of short echoes.** Investigate why pings absent from the five displayed predictions sometimes take a long time to identify or remain unmatched. Compare the same WAV recording with predictions hidden and with different display limits. Measure detection-to-identification latency, inspect geometry filtering and matching thresholds, and preserve confidence labels for short or ambiguous echoes.
