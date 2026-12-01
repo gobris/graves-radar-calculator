@@ -54,6 +54,13 @@ Enter your username and password, optionally enable **Remember Space-Track passw
 
 Remembered passwords use the operating system's credential store (Windows Credential Manager on Windows). The app tries saved credentials at startup. Clear the checkbox to remove the saved password. The password is kept out of the JSON settings and logs.
 
+## ISS pass predictions
+
+- **ISS local pass** shows when the ISS is above the receiver's geometric horizon.
+- **ISS GRAVES echo window** shows when the ISS is both above that horizon and inside the nominal GRAVES scan sector (90–270° azimuth, 15–40° elevation at the radar). It can fall in a different pass and indicates favorable geometry for an echo.
+
+Both lines show the next or current window independently, with UTC start and end, a countdown or in-progress status, and peak receiver elevation within that window. Predictions use the catalog's ISS TLE, a 48-hour search and a five-second time grid. The display follows live UTC even during WAV replay.
+
 ## Recording, replay and calibration
 
 **Record audio to WAV** saves the raw audio alongside JSON with the start time and receiver tuning. **Play WAV** reprocesses the recording using that metadata. Keep the JSON beside the WAV for accurate matching.
