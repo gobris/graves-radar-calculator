@@ -4,6 +4,8 @@
 
 ### Implemented
 
+- Added a horizontal scrollbar to the satellite results table so all columns are reachable on smaller screens.
+
 - Set the default audio analysis band to 200–2000 Hz for new configurations. Existing saved audio limits are preserved.
 
 - Fit the initial window to the display and add vertical scrolling to the settings and status panel.
@@ -21,7 +23,6 @@
 
 - **Prediction overlay.** Verify the existing visibility toggle and display limit during replay, independently of echo matching.
 - **Faster identification of short echoes.** Investigate why pings absent from the five displayed predictions sometimes take a long time to identify or remain unmatched. Compare the same WAV recording with predictions hidden and with different display limits. Measure detection-to-identification latency, inspect geometry filtering and matching thresholds, and preserve confidence labels for short or ambiguous echoes.
-- **Scrollable results.** Add a horizontal scrollbar to the detected-satellite table so all columns remain accessible on smaller windows. Keep the full record accessible in the details pane.
 
 ## 2026-11-30 — Receiver compatibility and initial import
 
