@@ -8,6 +8,7 @@
 - Added an **Audio host API** selector. The input list defaults to MME on Windows, ALSA on Linux and Core Audio on macOS, so each device appears once. **All** lists every interface. The choice is stored as the new `hostapi` configuration key.
 - Translated the remaining `σ-indeks` label in track details.
 - Added `.gitignore` for virtual environments, caches and WAV recordings.
+- Windows ZIP and Linux tar.gz downloads now come directly from `main`. The separate `download` branch was removed.
 
 ## 1.1 — 2026-12-01
 

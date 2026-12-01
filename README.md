@@ -1,29 +1,32 @@
 # GRAVES Satellite Echo Identifier
 
-## Download for Windows
+## Download
 
-**[Download the Windows ZIP](https://github.com/gobris/graves-radar-calculator/archive/refs/heads/download.zip)**
+| Platform | Download | Start |
+|---|---|---|
+| **Windows** | **[Download ZIP](https://github.com/gobris/graves-radar-calculator/archive/refs/heads/main.zip)** | Double-click `baslat.bat` |
+| **Linux / macOS** | **[Download tar.gz](https://github.com/gobris/graves-radar-calculator/archive/refs/heads/main.tar.gz)** | Run `./run.sh` |
 
-Extract the ZIP, install Python 3.10 or later with Tcl/Tk and PATH enabled, and double-click `baslat.bat`. The ZIP includes the application, launcher, and dependency list.
+Both downloads always contain the latest version from the `main` branch. They extract to a folder named `graves-radar-calculator-main`.
 
-[Browse the source code on main](https://github.com/gobris/graves-radar-calculator/tree/main)
+### Windows
 
-## Run on Linux
+Install Python 3.10 or later from python.org with **tcl/tk** and **Add python.exe to PATH** enabled. Extract the ZIP and double-click `baslat.bat`. It installs the dependencies and starts the app.
 
-Install Tk, venv support and PortAudio, then start the launcher from the source directory:
+### Linux
+
+Install Tk, venv support and PortAudio, then download and start the app:
 
 ```bash
 sudo apt install python3-tk python3-venv libportaudio2   # Debian/Ubuntu
-git clone https://github.com/gobris/graves-radar-calculator.git
-cd graves-radar-calculator
+curl -L https://github.com/gobris/graves-radar-calculator/archive/refs/heads/main.tar.gz | tar xz
+cd graves-radar-calculator-main
 ./run.sh
 ```
 
-`run.sh` creates a virtual environment in `.venv` on the first run, installs the dependencies and starts the app. On Fedora use `python3-tkinter portaudio`, on Arch `tk portaudio`. Your user needs access to the sound device, usually through the `audio` group. Rotator ports are typically `/dev/ttyUSB0` or `/dev/ttyACM0` and need membership in the `dialout` group. Settings, TLE cache, recordings and results are stored under `~/.config/GravesSatID/`.
+Alternatively use `git clone https://github.com/gobris/graves-radar-calculator.git` and run `./run.sh` in the cloned folder, which makes updating easy with `git pull`. `run.sh` creates a virtual environment in `.venv` on the first run, installs the dependencies and starts the app. On Fedora install `python3-tkinter portaudio`, on Arch `tk portaudio`. Your user needs access to the sound device, usually through the `audio` group. Rotator ports are typically `/dev/ttyUSB0` or `/dev/ttyACM0` and need membership in the `dialout` group. Settings, TLE cache, recordings and results are stored under `~/.config/GravesSatID/`.
 
-This desktop application listens to audio from a VHF receiver tuned near the GRAVES radar at 143.050 MHz. It extracts Doppler tracks from the live waterfall and compares them with bistatic Doppler curves computed from a TLE catalog. Each curve models the changing length of the radar-to-object and object-to-receiver paths.
-
-Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the computer will work. Use the receiver's USB audio interface or connect its analog output to a sound card. Echo visibility depends on received SNR, antenna gain and direction, station distance, and pass geometry. A suitable LNA can help when feed line loss is significant.
+[Browse the source code](https://github.com/gobris/graves-radar-calculator/tree/main)
 
 ## Receiver setup
 
