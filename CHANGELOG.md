@@ -4,6 +4,9 @@
 
 ### Implemented
 
+- Added optional Space-Track password storage in the operating system credential vault and a color-coded sign-in button.
+- Reduced UI stalls by deferring plot and table refresh during window movement, debouncing canvas resizing, and removing blocking worker waits and cross-thread Tk calls.
+
 - Translated the UI, messages, launcher, and documentation into English.
 - Skip scoring candidates with masked Doppler samples at each time shift. Synthetic self-test passed and the normal candidate benchmark with zone filtering improved from 10.04 ms to 5.33 ms per match.
 
