@@ -1872,10 +1872,14 @@ class App:
         for c, h, w in zip(cols, heads, widths):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor="w", stretch=(c in ("aday", "alt2")))
-        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        vertical = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        horizontal = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tf.columnconfigure(0, weight=1)
+        tf.rowconfigure(0, weight=1)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
         for st, col in STATUS_COLORS.items():
             self.tree.tag_configure(st, background=col if st not in ("TRACKING",) else "#f0f0f0")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
