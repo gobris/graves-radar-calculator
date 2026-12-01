@@ -1,35 +1,12 @@
-# Claude için proje yönergeleri
+# GRAVES development guide
 
-## Proje
+The app extracts Doppler tracks from VHF receiver audio and identifies candidate objects with bistatic SGP4 predictions. Keep the interface, logs, README and changelog in English. IC-705 is one receiver example. Any suitable VHF SSB receiver with a computer audio connection is supported.
 
-GRAVES (143.050 MHz) yansımalarını alıcı sesinden algılayan ve TLE kataloğuyla bistatik Doppler eşleştirmesi yapan Python masaüstü uygulaması. Alıcının 143.050 MHz çevresini SSB modunda dinleyebilmesi ve sesi bilgisayara aktarabilmesi yeterlidir. IC-705 bir kurulum örneğidir. Arayüz ve kullanıcı dokümanları Türkçedir.
+- Read the current branch and changelog before editing. Preserve other contributors' changes and keep commits focused.
+- Preserve Doppler sign, UTC timestamps, ECEF conventions, SGP4/WGS-72 and match thresholds unless the change explicitly calls for a different model.
+- Keep prediction overlays independent of candidate matching. Preserve configuration keys and WAV metadata compatibility.
+- For performance changes, compare the same data and settings before and after. Report match status, candidate order and runtime. Include catalog size and distinguish synthetic from recorded audio.
+- Keep caches bounded and invalidate them when their inputs change. Never commit Space-Track passwords, credentials, or private recordings.
+- Run the synthetic self-test with `python graves_sat_id.py --selftest` when changing DSP, matching or replay, and record meaningful changes in `CHANGELOG.md`.
 
-## Dosyalar
-
-- graves_sat_id.py: DSP, SGP4 yayılımı, katalog, eşleştirici ve Tk arayüzü.
-- requirements.txt: Python bağımlılıkları.
-- baslat.bat: Windows kurulum ve başlatma betiği.
-- README.md: Kullanıcı kurulumu, alıcı ayarları ve uygulama davranışı.
-- CHANGELOG.md: Kullanıcıya görünen ve performansı etkileyen değişiklikler.
-
-## Geliştirme kuralları
-
-- Değişiklikten önce depodaki güncel dosyaları incele. Başka bir katkıcının eklediği değişiklikleri ezme; işi küçük ve anlaşılır parçalara ayır.
-- Arayüz metinlerini, README'yi ve bu yönergeleri Türkçe tut.
-- Bistatik Doppler işareti, UTC zaman hesabı, ECEF koordinatları, SGP4/WGS-72 kullanımı ve mevcut eşleştirme eşiklerini gerekçe ve doğrulama olmadan değiştirme.
-- Davranış değişikliğini performans iyileştirmesi gibi sunma. Performans değişikliğinde sonuçların aynı kaldığını kontrol et ve önce/sonra ölçümünü donanım, katalog boyutu ve kayıt süresiyle birlikte raporla.
-- Önbellek eklerken anahtarın tüm girdileri kapsadığını, katalog/istasyon değişince temizlendiğini ve bellek kullanımının sınırlı olduğunu doğrula.
-- Space-Track parolasını veya başka gizli bilgileri kaynak koda, loglara ya da örnek yapılandırmaya koyma. Parola kalıcı yapılandırmaya kaydedilmemelidir.
-- Her anlamlı değişiklikte CHANGELOG.md dosyasını güncelle.
-
-## Çalıştırma ve doğrulama
-
-- Arayüz: python graves_sat_id.py
-- Sentetik uçtan uca öz test: python graves_sat_id.py --selftest
-- Öz test ses kartı ve internet bağlantısı gerektirmez. Fiziksel hesaplama, iz eşleştirme veya WAV zinciri değişikliklerinden sonra çalıştır ve sonucu açıkça bildir.
-- Gerçek ses ve büyük TLE kataloglarıyla performans iddiası yaparken sentetik öz test süresini tek başına ölçüt sayma.
-- Windows için kullanıcı başlatıcısı baslat.bat dosyasıdır. Python 3.10+ hedeflenir.
-
-## Birlikte çalışma
-
-Bu depo Claude ve diğer katkıcılarla ortak geliştirilecektir. Commit öncesi güncel değişiklikleri gözden geçir; yalnızca kendi görevinle ilgili dosyaları değiştir ve commit mesajında yapılan işi açıkça belirt.
+Use Python 3.10 or later. Run `python graves_sat_id.py` to start the UI or `baslat.bat` on Windows. See the README for receiver setup.
