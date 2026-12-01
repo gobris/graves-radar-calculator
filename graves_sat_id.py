@@ -1628,6 +1628,32 @@ def spacetrack_vault():
     return vault
 
 
+def windows_move_size_probe():
+    """Return a probe for the native Windows move/resize modal loop."""
+    if sys.platform != "win32":
+        return lambda: False
+    import ctypes
+    from ctypes import wintypes
+
+    class GUIThreadInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("active", wintypes.HWND), ("focus", wintypes.HWND),
+                    ("capture", wintypes.HWND), ("menu_owner", wintypes.HWND),
+                    ("move_size", wintypes.HWND), ("caret", wintypes.HWND),
+                    ("caret_rect", wintypes.RECT)]
+
+    get_info = ctypes.windll.user32.GetGUIThreadInfo
+    get_info.argtypes = (wintypes.DWORD, ctypes.POINTER(GUIThreadInfo))
+    get_info.restype = wintypes.BOOL
+    thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+    info = GUIThreadInfo(cbSize=ctypes.sizeof(GUIThreadInfo))
+
+    def in_move_size():
+        return bool(get_info(thread_id, ctypes.byref(info)) and info.flags & 0x0002)
+
+    return in_move_size
+
+
 class App:
     def __init__(self):
         import tkinter as tk
@@ -1650,7 +1676,10 @@ class App:
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
-        self.root.geometry("1600x950")
+        width = min(1600, max(1, self.root.winfo_screenwidth() - 64))
+        height = min(950, max(1, self.root.winfo_screenheight() - 96))
+        self.root.geometry(f"{width}x{height}")
+        self.native_move_size = windows_move_size_probe()
         self.closing = False
         self.stop_thread = None
         self.last_configure = 0.0
@@ -1659,16 +1688,46 @@ class App:
 
         main = ttk.Panedwindow(self.root, orient="horizontal")
         main.pack(fill="both", expand=True)
-        left = ttk.Frame(main, padding=6)
+        settings = ttk.Frame(main)
         right = ttk.Panedwindow(main, orient="vertical")
-        main.add(left, weight=0)
+        main.add(settings, weight=0)
         main.add(right, weight=1)
+
+        settings_canvas = tk.Canvas(settings, width=min(430, width // 2),
+                                    highlightthickness=0, takefocus=True,
+                                    background=ttk.Style().lookup("TFrame", "background"))
+        settings_scroll = ttk.Scrollbar(settings, orient="vertical", command=settings_canvas.yview)
+        settings_canvas.configure(yscrollcommand=settings_scroll.set)
+        settings_scroll.pack(side="right", fill="y")
+        settings_canvas.pack(side="left", fill="both", expand=True)
+        left = ttk.Frame(settings_canvas, padding=6)
+        settings_item = settings_canvas.create_window(0, 0, anchor="nw", window=left)
+        left.bind("<Configure>", lambda _: settings_canvas.configure(
+            scrollregion=settings_canvas.bbox(settings_item)))
+        settings_canvas.bind("<Configure>", lambda event: settings_canvas.itemconfigure(
+            settings_item, width=event.width))
+
+        def scroll_settings(event):
+            widget = event.widget
+            while widget is not None and widget is not settings:
+                widget = widget.master
+            if widget is settings:
+                units = (-1 if event.num == 4 else 1 if event.num == 5
+                         else -int(event.delta / 120) if abs(event.delta) >= 120
+                         else -1 if event.delta > 0 else 1 if event.delta < 0 else 0)
+                settings_canvas.yview_scroll(units, "units")
+                return "break"
+
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind(sequence, scroll_settings, add="+")
+        settings_canvas.bind("<Prior>", lambda _: settings_canvas.yview_scroll(-1, "pages"))
+        settings_canvas.bind("<Next>", lambda _: settings_canvas.yview_scroll(1, "pages"))
 
         # --- ayar paneli ---
         r = 0
         ttk.Label(left, text="Audio input").grid(row=r, column=0, sticky="w")
         self.dev_var = tk.StringVar()
-        self.dev_cb = ttk.Combobox(left, textvariable=self.dev_var, width=42, state="readonly")
+        self.dev_cb = ttk.Combobox(left, textvariable=self.dev_var, width=27, state="readonly")
         self.dev_cb.grid(row=r, column=1, sticky="we")
         ttk.Button(left, text="↻", width=3, command=self.refresh_devices).grid(row=r, column=2)
         r += 1
@@ -1756,7 +1815,7 @@ class App:
         self.iss_refresh_at = 0.0
         self.iss_busy = False
         self.info_var = tk.StringVar(value="")
-        ttk.Label(left, textvariable=self.info_var, justify="left", wraplength=360).grid(
+        ttk.Label(left, textvariable=self.info_var, justify="left", wraplength=min(390, width // 2 - 25)).grid(
             row=r, column=0, columnspan=3, sticky="w")
         r += 1
         ttk.Button(left, text="Open log folder", command=self.open_logs).grid(row=r, column=0, sticky="w")
@@ -1766,7 +1825,19 @@ class App:
         self.ax = self.fig.add_subplot(111)
         self.ax.set_facecolor("#000")
         self.fig.subplots_adjust(left=0.06, right=0.99, top=0.95, bottom=0.09)
+        app = self
+
         class WaterfallCanvas(FigureCanvasTkAgg):
+            def draw(canvas):
+                if app.window_is_moving():
+                    if not app.closing and getattr(canvas, "_deferred_draw", None) is None:
+                        def redraw():
+                            canvas._deferred_draw = None
+                            canvas.draw_idle()
+                        canvas._deferred_draw = canvas.get_tk_widget().after(250, redraw)
+                    return
+                super().draw()
+
             def resize(canvas, event):
                 widget = canvas.get_tk_widget()
                 pending = getattr(canvas, "_pending_resize", None)
@@ -1775,6 +1846,10 @@ class App:
 
                 def apply_resize():
                     canvas._pending_resize = None
+                    if app.window_is_moving():
+                        if not app.closing:
+                            canvas._pending_resize = widget.after(250, apply_resize)
+                        return
                     super(WaterfallCanvas, canvas).resize(event)
 
                 canvas._pending_resize = widget.after(180, apply_resize)
@@ -1937,7 +2012,9 @@ class App:
             s.append(f"Moon: {'visible' if mi['visible'] else 'below horizon'} (GRAVES el {mi['el_tx']:.0f}°, "
                      f"receiver el {mi['el_rx']:.0f}°), Doppler {mi['fd']:+.0f} Hz")
         s.extend(self.refresh_iss_windows())
-        self.info_var.set("\n".join(s))
+        info = "\n".join(s)
+        if self.info_var.get() != info:
+            self.info_var.set(info)
 
     def refresh_devices(self):
         try:
@@ -2256,7 +2333,8 @@ class App:
             self.last_configure = time.monotonic()
 
     def window_is_moving(self):
-        return self.closing or time.monotonic() - self.last_configure < 0.25
+        return (self.closing or time.monotonic() - self.last_configure < 0.25
+                or self.native_move_size())
 
     def refresh_plot(self):
         try:
