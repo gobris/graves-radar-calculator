@@ -284,6 +284,41 @@ def graves_zone(az_t, el_t):
     return np.minimum(0.5 * (daz + de), 20.0), (daz == 0) & (de == 0)
 
 
+def iss_pass_windows(satellite, geo, now):
+    """Find independent local and bistatic windows using the nominal scan zone."""
+    step = 5.0
+    times = now + np.arange(-1200.0, 48 * 3600 + step, step)
+    r, _, ok = propagate(satellite, times)
+    az_tx, el_tx, _ = az_el(r[0], geo.tx, geo.Mtx)
+    _, el_rx, _ = az_el(r[0], geo.rx, geo.Mrx)
+    _, in_zone = graves_zone(az_tx, el_tx)
+    visible = ok[0] & (el_rx > 0.0)
+
+    def first(mask):
+        edges = np.flatnonzero(np.diff(np.r_[False, mask, False]))
+        for start, stop in edges.reshape(-1, 2):
+            last = stop - 1
+            if times[last] + step <= now:
+                continue
+            return (float(times[start]), float(times[last] + step),
+                    float(np.max(el_rx[start:stop])))
+        return None
+
+    return first(visible), first(visible & in_zone)
+
+
+def format_iss_window(window, now):
+    if window is None:
+        return "None predicted in the next 48 h"
+    start, end, peak = window
+    if end < now:
+        return "Updating…"
+    utc = "%d %b %H:%M:%S"
+    countdown = ("in " + str(int(math.ceil((start - now) / 60))) + " min"
+                 if start > now else "in progress")
+    return f"{utc_str(start, utc)} – {utc_str(end, utc)} UTC ({countdown}, peak {peak:.0f}°)"
+
+
 def graves_sector(az):
     if GRAVES_AZ[0] <= az <= GRAVES_AZ[1]:
         return int(min((az - 90.0) // 45.0, 3)) + 1
@@ -1716,6 +1751,10 @@ class App:
         self.btn_replay.pack(side="left", padx=2)
         ttk.Button(bf2, text="Reset learned offset", command=self.reset_offset).pack(side="left", padx=2)
         r += 1
+        self.iss_windows = None
+        self.iss_key = None
+        self.iss_refresh_at = 0.0
+        self.iss_busy = False
         self.info_var = tk.StringVar(value="")
         ttk.Label(left, textvariable=self.info_var, justify="left", wraplength=360).grid(
             row=r, column=0, columnspan=3, sticky="w")
@@ -1818,6 +1857,13 @@ class App:
                         self.cfg["spacetrack_user"] = user
                         self.cfg["spacetrack_save"] = saved
                         save_config(self.cfg)
+                elif ev == "iss_windows":
+                    self.iss_busy = False
+                    key, windows = val
+                    if key == self.iss_key:
+                        self.iss_windows = windows
+                    else:
+                        self.iss_refresh_at = 0.0
                 elif ev == "rotator":
                     source, az = val
                     if source is self.rot_stop and not source.is_set():
@@ -1830,6 +1876,40 @@ class App:
             pass
         self.update_info()
         self.root.after(300, self.pump)
+
+    def refresh_iss_windows(self):
+        cat = self.engine.catalog
+        geo = self.engine.geo
+        key = (cat.version, geo)
+        now = time.time()
+        if key != self.iss_key:
+            self.iss_windows = None
+            self.iss_key = key
+            self.iss_refresh_at = 0.0
+        if not self.iss_busy and geo is not None and now >= self.iss_refresh_at:
+            self.iss_busy = True
+            self.iss_refresh_at = now + 60.0
+
+            def work():
+                result = None
+                try:
+                    with cat.lock:
+                        idx = np.flatnonzero(cat.norad == 25544)
+                        satellite = cat.subset(idx[:1]) if len(idx) else None
+                    if satellite is not None:
+                        result = iss_pass_windows(satellite, geo, now)
+                except Exception as exc:
+                    self.log(f"ISS prediction failed: {exc}")
+                finally:
+                    self.engine.events.put(("iss_windows", (key, result)))
+
+            threading.Thread(target=work, daemon=True).start()
+        if self.iss_windows is None:
+            status = "Calculating…" if self.iss_busy else "Unavailable (check ISS TLE)"
+            return [f"ISS local pass: {status}", f"ISS GRAVES echo window: {status}"]
+        local, echo = self.iss_windows
+        return [f"ISS local pass: {format_iss_window(local, now)}",
+                f"ISS GRAVES echo window: {format_iss_window(echo, now)}"]
 
     def update_info(self):
         e = self.engine
@@ -1856,6 +1936,7 @@ class App:
         if mi:
             s.append(f"Moon: {'visible' if mi['visible'] else 'below horizon'} (GRAVES el {mi['el_tx']:.0f}°, "
                      f"receiver el {mi['el_rx']:.0f}°), Doppler {mi['fd']:+.0f} Hz")
+        s.extend(self.refresh_iss_windows())
         self.info_var.set("\n".join(s))
 
     def refresh_devices(self):
