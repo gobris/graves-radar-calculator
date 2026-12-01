@@ -338,7 +338,7 @@ class Catalog:
         return len(self.satrecs)
 
     # --- indirme ---
-    def update(self, force=False, st_user="", st_pass="", max_age_h=12.0, log=print):
+    def update(self, force=False, max_age_h=12.0, log=print):
         import requests
         TLE_DIR.mkdir(parents=True, exist_ok=True)
         hdr = {"User-Agent": f"GravesSatID/{VERSION} (amateur radio research)"}
@@ -366,23 +366,30 @@ class Catalog:
                 log("CelesTrak SATCAT (RCS) downloaded")
             except Exception as e:
                 log(f"SATCAT download failed (using estimated RCS): {e}")
-        if st_user and st_pass:
-            p = TLE_DIR / "spacetrack.json"
-            if force or not _fresh(p, max_age_h):
-                try:
-                    with requests.Session() as s:
-                        r = s.post(ST_LOGIN, data={"identity": st_user, "password": st_pass},
-                                   headers=hdr, timeout=60)
-                        r.raise_for_status()
-                        if "Failed" in r.text:
-                            raise RuntimeError("login failed")
-                        r = s.get(ST_QUERY, headers=hdr, timeout=600)
-                        r.raise_for_status()
-                        data = r.json()
-                    p.write_text(json.dumps(data), encoding="utf-8")
-                    log(f"Space-Track: {len(data)} objects downloaded (full catalog)")
-                except Exception as e:
-                    log(f"Space-Track download failed: {e}")
+    def update_spacetrack(self, user, password, force=False, max_age_h=12.0, log=print):
+        import requests
+
+        TLE_DIR.mkdir(parents=True, exist_ok=True)
+        path = TLE_DIR / "spacetrack.json"
+        headers = {"User-Agent": f"GravesSatID/{VERSION} (amateur radio research)"}
+        with requests.Session() as session:
+            response = session.post(ST_LOGIN, data={"identity": user, "password": password},
+                                    headers=headers, timeout=20)
+            response.raise_for_status()
+            login = response.json()
+            if isinstance(login, dict) and str(login.get("Login", "")).lower() == "failed":
+                raise RuntimeError("Space-Track did not confirm the login")
+            if force or not _fresh(path, max_age_h):
+                response = session.get(ST_QUERY, headers=headers, timeout=120)
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data, list) or not data or not all(isinstance(row, dict) for row in data):
+                    raise ValueError("Invalid Space-Track catalog")
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                tmp.replace(path)
+                log(f"Space-Track: {len(data)} objects downloaded (full catalog)")
+
     def load(self, log=print):
         recs = {}
 
@@ -1572,6 +1579,20 @@ LIVE_KEYS = {"ant_az", "ant_el", "ant_bw", "ant_fb_db", "snr_thr_db", "rms_thr_h
              "learned_offset", "calib_K", "replay_speed"}
 
 
+def spacetrack_vault():
+    """Use the platform credential store without falling back to plaintext."""
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring as Vault
+    elif sys.platform == "darwin":
+        from keyring.backends.macOS import Keyring as Vault
+    else:
+        from keyring.backends.SecretService import Keyring as Vault
+    vault = Vault()
+    if vault.priority <= 0:
+        raise RuntimeError("System credential store unavailable")
+    return vault
+
+
 class App:
     def __init__(self):
         import tkinter as tk
@@ -1595,6 +1616,10 @@ class App:
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
         self.root.geometry("1600x950")
+        self.closing = False
+        self.stop_thread = None
+        self.last_configure = 0.0
+        self.root.bind("<Configure>", self.window_configured, add="+")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         main = ttk.Panedwindow(self.root, orient="horizontal")
@@ -1658,7 +1683,23 @@ class App:
         r += 1
         ttk.Label(left, text="Space-Track password").grid(row=r, column=0, sticky="w")
         self.st_pass = tk.StringVar(value="")
+        self.st_save = tk.BooleanVar(value=bool(self.cfg.get("spacetrack_save", False)))
+        self.st_busy = False
+        self.st_edit = self.st_attempt = 0
+        self.st_account = self.cfg.get("spacetrack_user") if self.st_save.get() else None
+        self.catalog_thread = None
+        self.catalog_load_lock = threading.Lock()
         ttk.Entry(left, textvariable=self.st_pass, width=22, show="*").grid(row=r, column=1, sticky="w")
+        r += 1
+        self.st_save_button = ttk.Checkbutton(left, text="Remember Space-Track password",
+                                             variable=self.st_save, command=self.forget_spacetrack_if_disabled)
+        self.st_save_button.grid(row=r, column=0, columnspan=2, sticky="w")
+        r += 1
+        self.st_button = tk.Button(left, command=lambda: self.connect_spacetrack(force=True))
+        self.st_button.grid(row=r, column=0, columnspan=2, sticky="w")
+        self.set_spacetrack_status(False)
+        self.st_user.trace_add("write", self.spacetrack_edited)
+        self.st_pass.trace_add("write", self.spacetrack_edited)
         r += 1
         bf = ttk.Frame(left)
         bf.grid(row=r, column=0, columnspan=3, pady=6, sticky="we")
@@ -1686,7 +1727,20 @@ class App:
         self.ax = self.fig.add_subplot(111)
         self.ax.set_facecolor("#000")
         self.fig.subplots_adjust(left=0.06, right=0.99, top=0.95, bottom=0.09)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=top)
+        class WaterfallCanvas(FigureCanvasTkAgg):
+            def resize(canvas, event):
+                widget = canvas.get_tk_widget()
+                pending = getattr(canvas, "_pending_resize", None)
+                if pending is not None:
+                    widget.after_cancel(pending)
+
+                def apply_resize():
+                    canvas._pending_resize = None
+                    super(WaterfallCanvas, canvas).resize(event)
+
+                canvas._pending_resize = widget.after(180, apply_resize)
+
+        self.canvas = WaterfallCanvas(self.fig, master=top)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
         self.im = None
         self.overlay = []
@@ -1722,7 +1776,10 @@ class App:
         self.refresh_devices()
         self.rot_stop = threading.Event()
         self.rot_thread = None
+        self.rot_retry = None
         self.update_catalog(False)
+        if self.st_save.get() and self.st_user.get().strip():
+            self.connect_spacetrack()
         self.root.after(500, self.refresh_plot)
         self.root.after(1000, self.refresh_table)
         self.root.after(200, self.pump)
@@ -1730,15 +1787,18 @@ class App:
         self.logq.put(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
     def pump(self):
+        if self.window_is_moving():
+            self.root.after(300, self.pump)
+            return
         try:
-            while True:
+            for _ in range(100):
                 m = self.logq.get_nowait()
                 self.logtxt.insert("end", m + "\n")
                 self.logtxt.see("end")
         except queue.Empty:
             pass
         try:
-            while True:
+            for _ in range(100):
                 ev, val = self.engine.events.get_nowait()
                 if ev == "calib":
                     self.cfg["calib_K"] = val
@@ -1746,6 +1806,24 @@ class App:
                 elif ev == "offset":
                     self.cfg["learned_offset"] = val
                     save_config(self.cfg)
+                elif ev == "spacetrack":
+                    user, connected, saved = val
+                    self.st_busy = False
+                    self.st_save_button.configure(state="normal")
+                    same = self.st_user.get().strip() == user and self.st_edit == self.st_attempt
+                    self.set_spacetrack_status(connected and same)
+                    if saved:
+                        self.st_account = user
+                    if connected and same:
+                        self.cfg["spacetrack_user"] = user
+                        self.cfg["spacetrack_save"] = saved
+                        save_config(self.cfg)
+                elif ev == "rotator":
+                    source, az = val
+                    if source is self.rot_stop and not source.is_set():
+                        self.cfg["ant_az"] = az
+                        self.engine.set_cfg(self.cfg)
+                        self.vars["ant_az"].set(f"{az:.0f}")
                 elif ev == "replay_done":
                     self.log("Playback finished. Results are in the table. Press Stop before starting another session.")
         except queue.Empty:
@@ -1820,6 +1898,7 @@ class App:
         cfg["replay_speed"] = self.speed_var.get()
         cfg["device"] = self.dev_var.get()
         cfg["spacetrack_user"] = self.st_user.get().strip()
+        cfg["spacetrack_save"] = self.st_save.get()
         if cfg["audio_hi"] <= cfg["audio_lo"] + 200:
             raise ValueError("Audio bandwidth is too narrow")
         return cfg
@@ -1833,7 +1912,7 @@ class App:
             return
         if self.engine.running:
             changed = [k for k in new if new.get(k) != self.cfg.get(k) and k not in LIVE_KEYS
-                       and k not in ("device", "show_pred", "rotator_port", "rotator_baud", "spacetrack_user")]
+                       and k not in ("device", "show_pred", "rotator_port", "rotator_baud", "spacetrack_user", "spacetrack_save")]
             if changed:
                 self.log("Restart reception to apply these receiver and audio settings: " + ", ".join(changed))
                 for k in changed:
@@ -1903,21 +1982,38 @@ class App:
         self.log("Learned offset reset")
 
     def on_stop(self):
-        threading.Thread(target=self.engine.stop, daemon=True).start()
-        self.btn_start.configure(state="normal")
-        self.btn_replay.configure(state="normal")
+        if self.stop_thread is not None and self.stop_thread.is_alive():
+            return
         self.btn_stop.configure(state="disabled")
+        self.stop_thread = threading.Thread(target=self.engine.stop, daemon=True)
+        self.stop_thread.start()
+        self.root.after(100, self.finish_stop)
+
+    def finish_stop(self):
+        if self.stop_thread.is_alive():
+            self.root.after(100, self.finish_stop)
+        elif self.closing:
+            self.root.destroy()
+        else:
+            self.btn_start.configure(state="normal")
+            self.btn_replay.configure(state="normal")
 
     def on_close(self):
+        if self.closing:
+            return
+        self.closing = True
         try:
-            self.cfg.update({k: v for k, v in self.read_form().items()})
-        except Exception:
+            self.cfg.update(self.read_form())
+        except ValueError:
             pass
         save_config(self.cfg)
         self.rot_stop.set()
+        if self.stop_thread is not None and self.stop_thread.is_alive():
+            return
         if self.engine.running:
-            self.engine.stop()
-        self.root.destroy()
+            self.on_stop()
+        else:
+            self.root.destroy()
 
     def open_logs(self):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -1926,27 +2022,109 @@ class App:
         else:
             self.log(f"Log folder: {LOG_DIR}")
 
+    def spacetrack_edited(self, *_):
+        self.st_edit += 1
+        if not self.st_busy:
+            self.set_spacetrack_status(False)
+
+    def set_spacetrack_status(self, connected, checking=False):
+        label = "Connecting…" if checking else ("Connected" if connected else "Not connected")
+        color = "#725000" if checking else ("#176b36" if connected else "#a12424")
+        self.st_button.configure(text=f"Space-Track: {label}", background=color,
+                                 foreground="white", activebackground=color,
+                                 activeforeground="white", disabledforeground="white",
+                                 state="disabled" if checking or self.st_busy else "normal")
+
+    def forget_spacetrack_if_disabled(self):
+        if self.st_save.get():
+            return
+        user = self.st_account or self.cfg.get("spacetrack_user") or self.st_user.get().strip()
+        self.cfg["spacetrack_save"] = False
+        save_config(self.cfg)
+        if not user:
+            return
+
+        def forget():
+            try:
+                vault = spacetrack_vault()
+                if vault.get_password("GravesSatID.SpaceTrack", user) is not None:
+                    vault.delete_password("GravesSatID.SpaceTrack", user)
+            except Exception:
+                self.log("Space-Track: could not remove the saved password from the system credential store")
+        threading.Thread(target=forget, daemon=True).start()
+
+    def connect_spacetrack(self, force=False):
+        user, password = self.st_user.get().strip(), self.st_pass.get()
+        remember = self.st_save.get()
+        if self.st_busy:
+            return
+        if not user or not (password or remember):
+            if force:
+                self.log("Space-Track: enter your username and password to connect")
+            return
+        max_age = float(self.cfg.get("tle_max_age_h", 12))
+        self.st_busy = True
+        self.st_attempt = self.st_edit
+        self.st_save_button.configure(state="disabled")
+        self.set_spacetrack_status(False, checking=True)
+
+        def work():
+            connected = saved = False
+            try:
+                secret = password
+                vault = None
+                if remember:
+                    try:
+                        vault = spacetrack_vault()
+                        if not secret:
+                            secret = vault.get_password("GravesSatID.SpaceTrack", user)
+                    except Exception:
+                        self.log("Space-Track: system credential store unavailable")
+                if not secret:
+                    self.log("Space-Track: enter a password to connect")
+                    return
+                self.engine.catalog.update_spacetrack(user, secret, force, max_age, self.log)
+                connected = True
+                if remember and vault is not None:
+                    try:
+                        vault.set_password("GravesSatID.SpaceTrack", user, secret)
+                        saved = True
+                    except Exception:
+                        self.log("Space-Track: could not save the password to the system credential store")
+                with self.catalog_load_lock:
+                    self.engine.catalog.load(log=self.log)
+            except Exception:
+                self.log("Space-Track: login or catalog download failed")
+            finally:
+                self.engine.events.put(("spacetrack", (user, connected, saved)))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def update_catalog(self, force):
-        user, pw = self.st_user.get().strip(), self.st_pass.get()
+        if force:
+            self.connect_spacetrack(force=True)
+        if self.catalog_thread is not None and self.catalog_thread.is_alive():
+            return
+        max_age = float(self.cfg.get("tle_max_age_h", 12))
 
         def work():
             cat = self.engine.catalog
             try:
-                if force or len(cat) == 0:
-                    self.log("Checking and downloading TLEs…")
-                cat.update(force=force, st_user=user, st_pass=pw,
-                           max_age_h=float(self.cfg.get("tle_max_age_h", 12)), log=self.log)
-                cat.load(log=self.log)
-                self.engine.matcher.reset()
+                self.log("Checking CelesTrak TLEs…")
+                cat.update(force=force, max_age_h=max_age, log=self.log)
+                with self.catalog_load_lock:
+                    cat.load(log=self.log)
             except Exception as e:
                 self.log(f"Catalog error: {e}")
-        threading.Thread(target=work, daemon=True).start()
+        self.catalog_thread = threading.Thread(target=work, daemon=True)
+        self.catalog_thread.start()
 
-    # --- rotator polling (K3NG / GS-232) ---
     def restart_rotator(self):
         self.rot_stop.set()
-        if self.rot_thread is not None:
-            self.rot_thread.join(timeout=2)
+        if self.rot_thread is not None and self.rot_thread.is_alive():
+            if self.rot_retry is None:
+                self.rot_retry = self.root.after(100, self.retry_rotator)
+            return
         port = str(self.cfg.get("rotator_port", "")).strip()
         if not port:
             return
@@ -1954,6 +2132,11 @@ class App:
         self.rot_thread = threading.Thread(target=self._rot_loop, args=(port, int(self.cfg.get("rotator_baud", 9600)),
                                                                        self.rot_stop), daemon=True)
         self.rot_thread.start()
+
+    def retry_rotator(self):
+        self.rot_retry = None
+        if not self.closing:
+            self.restart_rotator()
 
     def _rot_loop(self, port, baud, stop):
         try:
@@ -1978,9 +2161,7 @@ class App:
                     az = float(int(nums[0]) % 360)
                     if az != last:
                         last = az
-                        self.cfg["ant_az"] = az
-                        self.engine.set_cfg(self.cfg)
-                        self.root.after(0, lambda a=az: self.vars["ant_az"].set(f"{a:.0f}"))
+                        self.engine.events.put(("rotator", (stop, az)))
             except Exception as e:
                 self.log(f"Rotator polling error: {e}")
                 stop.wait(5)
@@ -1989,9 +2170,17 @@ class App:
             ser.close()
         except Exception:
             pass
+    def window_configured(self, event):
+        if event.widget is self.root:
+            self.last_configure = time.monotonic()
+
+    def window_is_moving(self):
+        return self.closing or time.monotonic() - self.last_configure < 0.25
+
     def refresh_plot(self):
         try:
-            self._draw()
+            if not self.window_is_moving():
+                self._draw()
         except Exception:
             self.log("Plot error:\n" + traceback.format_exc())
         self.root.after(500, self.refresh_plot)
@@ -2069,7 +2258,8 @@ class App:
 
     def refresh_table(self):
         try:
-            self._table()
+            if not self.window_is_moving():
+                self._table()
         except Exception:
             self.log("Table error:\n" + traceback.format_exc())
         self.root.after(1000, self.refresh_table)
