@@ -17,6 +17,7 @@ Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the c
 Synchronize the computer clock before receiving. Accurate UTC timestamps matter for Doppler matching.
 
 - Select USB and enter the receiver's dial frequency in the application. At **143.049 MHz USB**, the nominal GRAVES carrier corresponds to **1000 Hz** audio at zero Doppler.
+- The default software analysis band is **200–2000 Hz**. At 143.049 MHz USB this covers nominal Doppler offsets from **−800 to +1000 Hz**. Widen the software band and receiver passband when you want to capture echoes outside that range.
 - Use a wide SSB filter. On the IC-705, FIL1 at about 3.6 kHz is one example. Turn noise blanking and noise reduction off and use slow AGC or disable it.
 - Choose the receiver's audio input. On Windows, MME or WASAPI at 48000 Hz is a starting point.
 
@@ -43,7 +44,7 @@ The **Show predicted Doppler curves** option and **Prediction overlay count** co
 |---|---|
 | Locator and station altitude | Receiver position for the bistatic calculation. |
 | Measured error at 10 MHz | Enter X if the receiver reads 10 MHz while the actual frequency is 10 MHz + X. The app scales the correction to the tuned frequency. |
-| Antenna azimuth, elevation, beamwidth and front-to-back ratio | Affect candidate ranking. |
+| Antenna azimuth, elevation, beamwidth and front-to-back ratio | Describe the antenna direction and relative pattern used in candidate ranking and prediction display. A fixed peak gain in dBi would shift all candidates by the same amount for a given antenna and cancel in relative ISS calibration. |
 | Max TLE time shift | Allows a small time shift to account for orbital prediction errors. |
 | GRAVES carrier offsets | Defaults to 0 Hz. Add a measured parallel-track offset when appropriate, for example `0, -45`. |
 | Restrict matching to the GRAVES scan zone | Applies an illumination geometry filter. |
