@@ -93,7 +93,7 @@ DEFAULTS = {
     "ant_bw": 40.0,
     "ant_fb_db": 15.0,
     "audio_lo": 200.0,
-    "audio_hi": 3400.0,
+    "audio_hi": 2000.0,
     "snr_thr_db": 9.0,
     "rms_thr_hz": 8.0,
     "max_offset_hz": 10.0,
