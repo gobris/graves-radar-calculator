@@ -4,6 +4,9 @@
 
 ### Implemented
 
+- Fit the initial window to the display and add vertical scrolling to the settings and status panel.
+- Pause waterfall rendering during native Windows move and resize operations, including queued draws.
+
 - Added separate next ISS local pass and GRAVES echo windows with UTC times, countdown, and peak elevation.
 
 - Added optional Space-Track password storage in the operating system credential vault and a color-coded sign-in button.
