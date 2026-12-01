@@ -4,6 +4,8 @@
 
 ### Implemented
 
+- Added separate next ISS local pass and GRAVES echo windows with UTC times, countdown, and peak elevation.
+
 - Added optional Space-Track password storage in the operating system credential vault and a color-coded sign-in button.
 - Reduced UI stalls by deferring plot and table refresh during window movement, debouncing canvas resizing, and removing blocking worker waits and cross-thread Tk calls.
 
@@ -14,7 +16,6 @@
 
 - **Prediction overlay.** Verify the existing visibility toggle and display limit during replay, independently of echo matching.
 - **Faster identification of short echoes.** Investigate why pings absent from the five displayed predictions sometimes take a long time to identify or remain unmatched. Compare the same WAV recording with predictions hidden and with different display limits. Measure detection-to-identification latency, inspect geometry filtering and matching thresholds, and preserve confidence labels for short or ambiguous echoes.
-- **ISS pass tracking.** Show the next predicted ISS pass from the configured receiver location, including UTC start time, countdown, peak elevation, and end time. Distinguish a local pass from a window in which the ISS also meets the GRAVES illumination criteria.
 - **Scrollable results.** Add a horizontal scrollbar to the detected-satellite table so all columns remain accessible on smaller windows. Keep the full record accessible in the details pane.
 
 ## 2026-11-30 — Receiver compatibility and initial import
