@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GRAVES Uydu Yankı Tanımlayıcı  (graves_sat_id.py)
+GRAVES Satellite Echo Identifier  (graves_sat_id.py)
 =================================================
 
-143.050 MHz çevresini SSB modunda dinleyebilen bir VHF alıcının bilgisayara
-aktardığı sesten GRAVES uydu
-yansımalarını canlı dinler, şelale üzerinde Doppler izlerini çıkarır ve
-TLE kataloğundaki tüm cisimlerin tahmini bistatik Doppler eğrileriyle
-karşılaştırarak olası adayları listeler. Eşleşmeyen izler UNKNOWN olarak
-gösterilir.
+Detects GRAVES (143.050 MHz) echoes in VHF receiver audio, extracts Doppler
+tracks from the waterfall, and compares them with bistatic predictions from a
+TLE catalog. It lists candidate matches and labels unmatched tracks UNKNOWN.
 
-Çalıştırma:
-    python graves_sat_id.py              -> Arayüz (Windows / Linux)
-    python graves_sat_id.py --selftest   -> Sentetik test (ses kartı gerekmez)
+Usage:
+    python graves_sat_id.py              -> Interface (Windows / Linux)
+    python graves_sat_id.py --selftest   -> Synthetic test (no sound card required)
 
-Gereken paketler: numpy sgp4 matplotlib sounddevice requests
-İsteğe bağlı:     skyfield (Ay Doppler çizgisi), pyserial (K3NG/GS-232 rotor okuma)
+Required packages: numpy sgp4 matplotlib sounddevice requests
+Optional:     skyfield (lunar Doppler line), pyserial (K3NG/GS-232 rotator polling)
 """
 
 import argparse
@@ -40,7 +37,7 @@ from sgp4.api import Satrec, SatrecArray, WGS72
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 VERSION = "1.0"
-APP_TITLE = f"GRAVES Uydu Yankı Tanımlayıcı v{VERSION}"
+APP_TITLE = f"GRAVES Satellite Echo Identifier v{VERSION}"
 
 if os.name == "nt":
     APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "GravesSatID"
@@ -60,7 +57,7 @@ OMEGA_E = 7.292115146706979e-5          # rad/s
 R_EARTH = 6378.137                       # km
 
 GRAVES_LAT, GRAVES_LON, GRAVES_H_KM = 47.3480, 5.5151, 0.20   # Broye-les-Pesmes (JN27si)
-GRAVES_AZ = (90.0, 270.0)                # 4 panel x 45°, doğu-güney-batı
+GRAVES_AZ = (90.0, 270.0)
 GRAVES_EL = (15.0, 40.0)
 
 CELESTRAK_GROUPS = [
@@ -76,11 +73,11 @@ ST_QUERY = ("https://www.space-track.org/basicspacedata/query/class/gp/"
 
 RCS_SIZE_M2 = {"SMALL": 0.05, "MEDIUM": 0.5, "LARGE": 5.0}
 KNOWN_RCS = {25544: 400.0}               # ISS (kaba), katalogda yoksa
-CALIB_IDS = (25544,)                     # σ kalibrasyonu için referans cisim(ler)
+CALIB_IDS = (25544,)
 
 TRACK_GAP_S = 20.0
-LONG_SPAN_S = 8.0        # bundan kısa izler 'ping' sayılır, kesin eşleşme verilmez
-LONG_MIN_PTS = 16                       # GRAVES taramasındaki boşluklar için
+LONG_SPAN_S = 8.0
+LONG_MIN_PTS = 16
 FRAME_HOP_S = 0.25
 
 DEFAULTS = {
@@ -125,7 +122,6 @@ def load_config():
         if CONFIG_PATH.exists():
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if int(saved.get("cfg_ver", 1)) < 2:
-                # v1 varsayılanları çok gevşekti: bunları yeni varsayılanlarla değiştir
                 for k in ("snr_thr_db", "rms_thr_hz", "max_offset_hz", "max_dt_s"):
                     saved.pop(k, None)
                 saved["cfg_ver"] = 2
@@ -165,25 +161,25 @@ def utc_str(t, fmt="%H:%M:%S"):
 def locator_to_latlon(loc):
     s = loc.strip().upper()
     if len(s) < 4 or len(s) % 2:
-        raise ValueError("Locator 4/6/8/10 karakter olmalı")
+        raise ValueError("Locator must have 4, 6, 8, or 10 characters")
     if not ("A" <= s[0] <= "R" and "A" <= s[1] <= "R" and s[2].isdigit() and s[3].isdigit()):
-        raise ValueError("Geçersiz locator")
+        raise ValueError("Invalid locator")
     lon = (ord(s[0]) - 65) * 20.0 - 180.0 + int(s[2]) * 2.0
     lat = (ord(s[1]) - 65) * 10.0 - 90.0 + int(s[3]) * 1.0
     dlon, dlat = 2.0, 1.0
     i = 4
     while i < len(s):
         a, b = s[i], s[i + 1]
-        if (i // 2) % 2 == 0:          # harf çifti (subsquare)
+        if (i // 2) % 2 == 0:
             if not ("A" <= a <= "X" and "A" <= b <= "X"):
-                raise ValueError("Geçersiz locator")
+                raise ValueError("Invalid locator")
             dlon /= 24.0
             dlat /= 24.0
             lon += (ord(a) - 65) * dlon
             lat += (ord(b) - 65) * dlat
-        else:                          # rakam çifti
+        else:
             if not (a.isdigit() and b.isdigit()):
-                raise ValueError("Geçersiz locator")
+                raise ValueError("Invalid locator")
             dlon /= 10.0
             dlat /= 10.0
             lon += int(a) * dlon
@@ -230,7 +226,6 @@ def az_el(r, st, m):
 
 
 # --------------------------------------------------------------------------
-# SGP4 yayılımı (vektörel) ve bistatik Doppler
 # --------------------------------------------------------------------------
 def unix_to_jdfr(t):
     t = np.ascontiguousarray(np.asarray(t, dtype=np.float64))
@@ -246,7 +241,7 @@ def gmst(jd):
 
 
 def propagate(sa, t_unix):
-    """SatrecArray'i verilen unix zamanlarında yayar. ECEF r (km), v (km/s), ok maskesi döner."""
+    """Propagate at Unix times. Return ECEF position, velocity, and validity."""
     jd, fr = unix_to_jdfr(t_unix)
     e, r, v = sa.sgp4(jd, fr)
     th = gmst(jd + fr)
@@ -296,7 +291,6 @@ def graves_sector(az):
 
 
 # --------------------------------------------------------------------------
-# Katalog (CelesTrak + isteğe bağlı Space-Track)
 # --------------------------------------------------------------------------
 def parse_tle_text(text):
     lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
@@ -357,21 +351,21 @@ class Catalog:
                 r.raise_for_status()
                 n = len(parse_tle_text(r.text))
                 if n == 0:
-                    log(f"CelesTrak '{g}': veri yok")
+                    log(f"CelesTrak '{g}': no data")
                     continue
                 p.write_text(r.text, encoding="utf-8")
-                log(f"CelesTrak '{g}': {n} cisim indirildi")
+                log(f"CelesTrak '{g}': {n} objects downloaded")
             except Exception as e:
-                log(f"CelesTrak '{g}' indirilemedi: {e}")
+                log(f"CelesTrak '{g}' download failed: {e}")
         p = TLE_DIR / "satcat.csv"
         if force or not _fresh(p, 24 * 7):
             try:
                 r = requests.get(SATCAT_URL, headers=hdr, timeout=300)
                 r.raise_for_status()
                 p.write_text(r.text, encoding="utf-8")
-                log("CelesTrak SATCAT (RCS) indirildi")
+                log("CelesTrak SATCAT (RCS) downloaded")
             except Exception as e:
-                log(f"SATCAT indirilemedi (RCS tahmini kullanılacak): {e}")
+                log(f"SATCAT download failed (using estimated RCS): {e}")
         if st_user and st_pass:
             p = TLE_DIR / "spacetrack.json"
             if force or not _fresh(p, max_age_h):
@@ -381,16 +375,14 @@ class Catalog:
                                    headers=hdr, timeout=60)
                         r.raise_for_status()
                         if "Failed" in r.text:
-                            raise RuntimeError("giriş başarısız")
+                            raise RuntimeError("login failed")
                         r = s.get(ST_QUERY, headers=hdr, timeout=600)
                         r.raise_for_status()
                         data = r.json()
                     p.write_text(json.dumps(data), encoding="utf-8")
-                    log(f"Space-Track: {len(data)} cisim indirildi (tam katalog)")
+                    log(f"Space-Track: {len(data)} objects downloaded (full catalog)")
                 except Exception as e:
-                    log(f"Space-Track indirilemedi: {e}")
-
-    # --- yükleme ---
+                    log(f"Space-Track download failed: {e}")
     def load(self, log=print):
         recs = {}
 
@@ -418,7 +410,7 @@ class Catalog:
                     for name, l1, l2 in parse_tle_text(p.read_text(encoding="utf-8", errors="ignore")):
                         add(name, l1, l2)
                 except Exception as e:
-                    log(f"{p.name} okunamadı: {e}")
+                    log(f"{p.name} could not be read: {e}")
             p = TLE_DIR / "spacetrack.json"
             if p.exists():
                 try:
@@ -431,7 +423,7 @@ class Catalog:
                             add(nm or f"NORAD {l1[2:7].strip()}", l1, l2,
                                 (d.get("RCS_SIZE") or "").upper() or None, d.get("OBJECT_TYPE"))
                 except Exception as e:
-                    log(f"spacetrack.json okunamadı: {e}")
+                    log(f"spacetrack.json could not be read: {e}")
 
         satcat = {}
         p = TLE_DIR / "satcat.csv"
@@ -450,7 +442,7 @@ class Catalog:
                             rv = None
                         satcat[nid] = (rv, row.get("OBJECT_TYPE") or None)
             except Exception as e:
-                log(f"satcat.csv okunamadı: {e}")
+                log(f"satcat.csv could not be read: {e}")
 
         names, types, rsrc, sats, norads, rcs = [], [], [], [], [], []
         for nid, rec in sorted(recs.items()):
@@ -467,13 +459,13 @@ class Catalog:
             elif rec.get("rcs_size") in RCS_SIZE_M2:
                 val, src = RCS_SIZE_M2[rec["rcs_size"]], f"ST-{rec['rcs_size']}"
             elif nid in KNOWN_RCS:
-                val, src = KNOWN_RCS[nid], "sabit"
+                val, src = KNOWN_RCS[nid], "fixed"
             elif "R/B" in up or otype.upper() in ("R/B", "ROCKET BODY"):
-                val, src = 8.0, "tahmin(R/B)"
+                val, src = 8.0, "estimate(R/B)"
             elif " DEB" in up or otype.upper() in ("DEB", "DEBRIS"):
-                val, src = 0.1, "tahmin(DEB)"
+                val, src = 0.1, "estimate(DEB)"
             else:
-                val, src = 1.0, "tahmin"
+                val, src = 1.0, "estimate"
             names.append(name)
             types.append(otype)
             rsrc.append(src)
@@ -482,11 +474,11 @@ class Catalog:
             rcs.append(val)
 
         self._set(names, types, rsrc, sats, norads, rcs)
-        log(f"Katalog yüklendi: {len(self)} cisim" + ("" if sats else " (indirme yok, eldeki korundu)"))
+        log(f"Catalog loaded: {len(self)} objects" + ("" if sats else " (no new data, keeping existing catalog)"))
 
     def _set(self, names, types, rsrc, sats, norads, rcs):
         if not sats and self.sa is not None:
-            return   # indirme başarısızsa eldeki kataloğu koru
+            return
         sa = SatrecArray(sats) if sats else None
         with self.lock:
             self._set_locked(names, types, rsrc, sats, norads, rcs, sa)
@@ -504,7 +496,6 @@ class Catalog:
 
 
 # --------------------------------------------------------------------------
-# Eşleştirici
 # --------------------------------------------------------------------------
 class Matcher:
     def __init__(self, catalog, geo):
@@ -632,7 +623,7 @@ class Matcher:
         res = {"t": time.time(), "meas": meas, "cands": [], "near": [], "status": "UNKNOWN",
                "n_checked": 0}
         if meas["span"] < 1.2:
-            res["status"] = "İZLENİYOR"
+            res["status"] = "TRACKING"
             return res
         t, f = pts[:, 0], pts[:, 1]
         t0, t1, tm = meas["t0"], meas["t1"], meas["tm"]
@@ -647,7 +638,7 @@ class Matcher:
         maxdt = float(cfg.get("max_dt_s", 2.0))
         maxoff = float(cfg.get("max_offset_hz", 10.0))
         if learned is None and long_tr:
-            maxoff = max(maxoff, 25.0)     # ofset henüz öğrenilmedi: uzun izlerde geniş ara
+            maxoff = max(maxoff, 25.0)
         rms_thr = float(cfg.get("rms_thr_hz", 8.0))
         carriers = parse_carriers(cfg.get("carriers", "0"))
         f = f - (float(learned) if learned is not None else 0.0)
@@ -667,7 +658,14 @@ class Matcher:
             x = t + d - tg[0]
             i0 = np.clip(np.floor(x).astype(int), 0, len(tg) - 2)
             fr = x - i0
-            fp = fd[:, i0] * (1.0 - fr) + fd[:, i0 + 1] * fr
+            left, right = fd[:, i0], fd[:, i0 + 1]
+            # The original median rejects any row with a masked sample.
+            # Both endpoints are required, even when the interpolation weight is zero.
+            valid = np.flatnonzero(np.isfinite(left).all(axis=1)
+                                   & np.isfinite(right).all(axis=1))
+            if not valid.size:
+                continue
+            fp = left[valid] * (1.0 - fr) + right[valid] * fr
             for co in carriers:
                 rr = f[None, :] - fp - co
                 c = np.clip(np.median(rr, axis=1), -maxoff, maxoff)
@@ -676,8 +674,10 @@ class Matcher:
                 inl = np.mean(np.abs(e) <= inl_tol, axis=1)
                 sc = rms + 0.8 * abs(d) + 0.05 * np.abs(c)
                 sc = np.where(np.isfinite(sc), sc, np.inf)
-                b = sc < b_sc
-                b_sc[b], b_rms[b], b_dt[b], b_c[b], b_co[b], b_in[b] = sc[b], rms[b], d, c[b], co, inl[b]
+                better = sc < b_sc[valid]
+                b = valid[better]
+                b_sc[b], b_rms[b], b_dt[b], b_c[b], b_co[b], b_in[b] = (
+                    sc[better], rms[better], d, c[better], co, inl[better])
 
         rm, vm, _ = propagate(sa, np.array([tm]))
         rm, vm = rm[:, 0], vm[:, 0]
@@ -715,22 +715,20 @@ class Matcher:
         acc = [int(j) for j in order if accept[j]]
         res["n_accept"] = len(acc)
         if not acc:
-            # Uzun iz ve hiçbir aday yok -> gerçek UNKNOWN. Kısa iz -> yalnızca 'KISA' (ping).
-            res["status"] = "UNKNOWN" if long_tr else "KISA"
+            res["status"] = "UNKNOWN" if long_tr else "SHORT"
             res["near"] = [cand(int(j)) for j in order[:3] if np.isfinite(total[j])]
         else:
             b0 = acc[0]
             unique = len(acc) == 1 or (total[acc[1]] - total[b0]) > max(3.0, 0.5 * total[b0])
             if long_tr:
-                res["status"] = "EŞLEŞTİ" if unique else "BELİRSİZ"
+                res["status"] = "MATCHED" if unique else "AMBIGUOUS"
             else:
-                # kısa ping: yalnızca tek ve çok iyi uyan aday varsa 'OLASI'
-                res["status"] = "OLASI" if (unique and b_rms[b0] <= 0.7 * rms_thr) else "KISA"
+                res["status"] = "POSSIBLE" if (unique and b_rms[b0] <= 0.7 * rms_thr) else "SHORT"
             res["cands"] = [cand(j) for j in acc[:8]]
         return res
 
     def predictions(self, t_now, window_s, n_top, cfg):
-        """Şelale üzerine çizilecek beklenen Doppler eğrileri."""
+        """Return predicted Doppler curves for the waterfall overlay."""
         with self.cat.lock:
             return self._predictions(t_now, window_s, n_top, cfg)
 
@@ -766,7 +764,6 @@ class Matcher:
 
 
 # --------------------------------------------------------------------------
-# Ay Doppler (kalibrasyon referansı) — skyfield varsa
 # --------------------------------------------------------------------------
 class MoonPredictor:
     def __init__(self, log=print):
@@ -779,7 +776,7 @@ class MoonPredictor:
             self.earth, self.moon, self.wgs84 = eph["earth"], eph["moon"], wgs84
             self.ok = True
         except Exception as e:
-            log(f"Ay tahmini devre dışı (skyfield/de421 yok): {e}")
+            log(f"Lunar prediction disabled (skyfield or de421 unavailable): {e}")
 
     def doppler(self, t_unix, lat, lon, h_m):
         if not self.ok:
@@ -801,14 +798,13 @@ class MoonPredictor:
 
 
 # --------------------------------------------------------------------------
-# Sinyal işleme: spektrogram, tepe bulma, iz takibi
 # --------------------------------------------------------------------------
 class Spectrogram:
-    """Her bin için kendi gürültü tabanını (zaman ortalaması, sinyalleri hariç tutarak) izler.
-    SNR = o bindeki anlık güç / o binin gürültü tabanı. Böylece IC-705 filtre eğrisi,
-    filtre dışı sessiz bölge ve sabit taşıyıcılar sahte tespit üretmez."""
+    """Track the noise floor separately for each frequency bin.
+    SNR is instantaneous power divided by that bin’s noise floor.
+    This reduces false detections from passband shape and fixed carriers."""
 
-    WARMUP = 20            # kare (~5 s) — bu sürede taban oturur, tespit yapılmaz
+    WARMUP = 20
 
     def __init__(self, fs, nfft, hop, lo, hi):
         self.fs, self.nfft, self.hop = fs, nfft, hop
@@ -819,7 +815,7 @@ class Spectrogram:
         self.binw = fs / nfft
         self.buf = np.zeros(0, dtype=np.float64)
         self.t_start = None
-        self.nf = None                     # bin başına gürültü tabanı (lineer)
+        self.nf = None
         self.nframes = 0
         self._mask = np.zeros(len(self.freqs), dtype=bool)
 
@@ -847,7 +843,6 @@ class Spectrogram:
                 self.nf[quiet] += 0.02 * (p[quiet] - self.nf[quiet])
                 self.nf[~quiet] += 0.001 * (p[~quiet] - self.nf[~quiet])
             snr = 10 * np.log10(p / self.nf)
-            # tıkırtı/darbe: çok sayıda bin aynı anda yüksekse bu kare tespit için kullanılmaz
             impulsive = np.mean(snr > 8.0) > 0.02
             if self.nframes % 4 == 0 or self.nframes == self.WARMUP + 1:
                 self._update_mask()
@@ -860,8 +855,8 @@ class Spectrogram:
         nfdb = 10 * np.log10(self.nf)
         pad = np.pad(nfdb, 25, mode="edge")
         local = np.median(np.lib.stride_tricks.sliding_window_view(pad, 51), axis=1)
-        birdie = (nfdb - local) > 6.0                         # sabit taşıyıcı / kuş
-        outband = nfdb < (np.median(nfdb) - 15.0)             # telsiz filtresinin dışı
+        birdie = (nfdb - local) > 6.0
+        outband = nfdb < (np.median(nfdb) - 15.0)
         m = birdie | outband
         if m.any():
             m = np.lib.stride_tricks.sliding_window_view(np.pad(m, 3), 7).any(axis=1)
@@ -889,23 +884,23 @@ def find_peaks(snr, thr, mask, maxn=8):
     return out
 
 
-RUN_MAX_GAP_S = 0.6      # aynı "koşu" içinde iki nokta arası en fazla (1 kare kaçırma payı)
-RUN_MIN_LEN = 3          # bir koşunun geçerli sayılması için ardışık kare sayısı
+RUN_MAX_GAP_S = 0.6
+RUN_MIN_LEN = 3
 
 
 class Track:
-    """Bir Doppler izi. Gürültü noktalarının zincirlenmesini önlemek için yalnızca
-    art arda >= RUN_MIN_LEN karede süren 'koşu'lara ait noktalar geçerli (valid) sayılır."""
+    """Doppler track validated by runs of consecutive spectral detections.
+    Only runs of at least RUN_MIN_LEN frames contribute valid points."""
 
     def __init__(self, tid, t, f, s):
         self.id = tid
         self.raw = [(t, f, s)]
         self.run = [(t, f, s)]
-        self.pts = []                # geçerli noktalar
+        self.pts = []
         self.slope = 0.0
         self.closed = False
         self.kind = "SAT"
-        self.status = "İZLENİYOR"
+        self.status = "TRACKING"
         self.result = None
         self.last_match_n = 0
         self.finalized = False
@@ -941,7 +936,7 @@ class Track:
         return max(p[2] for p in (self.pts or self.raw))
 
     def ref_point(self):
-        """Kapılama (gating) için referans nokta: aktif koşu >=2 ise onun sonu, değilse son geçerli nokta."""
+        """Use the current run if established, otherwise the last valid point."""
         if len(self.run) >= 2 or not self.pts:
             return self.run[-1]
         return self.pts[-1]
@@ -1004,7 +999,6 @@ class Tracker:
                 self.active.append(tr)
                 self.next_id += 1
         for tr in list(self.active):
-            # geçerli koşusu hiç olmayan iz kısa sürede kapanır; olan iz GRAVES boşlukları için bekler
             limit = TRACK_GAP_S if tr.pts else 1.5
             if t - tr.t_last > limit:
                 tr.closed = True
@@ -1039,8 +1033,8 @@ class Waterfall:
 
 
 class WavRecorder:
-    """Ham sesi 16-bit WAV'e yazar; yanına başlangıç zamanı ve telsiz ayarlarını içeren .json koyar.
-    Bu kayıtlar 'WAV oynat' ile sonradan aynı şekilde analiz edilebilir."""
+    """Record 16-bit WAV and write receiver settings and start time to JSON.
+    The recording can be analyzed again with Play WAV."""
 
     def __init__(self, cfg, fs, log=print):
         import wave
@@ -1054,7 +1048,7 @@ class WavRecorder:
         self.cfg, self.fs, self.log = cfg, fs, log
         self.t_start = None
         self.lock = threading.Lock()
-        log(f"Kayıt: {self.path}")
+        log(f"Recording: {self.path}")
 
     def write(self, x, t):
         with self.lock:
@@ -1074,11 +1068,10 @@ class WavRecorder:
             if self.wf is not None:
                 self.wf.close()
                 self.wf = None
-                self.log(f"Kayıt kapatıldı: {self.path.name}")
+                self.log(f"Recording closed: {self.path.name}")
 
 
 # --------------------------------------------------------------------------
-# Motor: ses -> spektrogram -> izler -> eşleştirme
 # --------------------------------------------------------------------------
 CSV_FIELDS = ["utc_start", "utc_end", "track_id", "status", "n", "span_s", "f_start_hz", "f_end_hz",
               "f_mid_hz", "slope_hz_s", "peak_snr_db", "best_name", "norad", "rms_hz", "dt_s",
@@ -1129,8 +1122,6 @@ class Engine:
     def dial_true_hz(self, cfg=None):
         c = cfg or self.cfg
         return float(c["dial_mhz"]) * 1e6 * (1.0 + float(c["ref_err_10mhz_hz"]) / 10e6)
-
-    # --- başlat / durdur ---
     def _setup(self, cfg, fs):
         self.set_cfg(cfg)
         nfft = int(2 ** round(math.log2(fs * 0.34)))
@@ -1183,12 +1174,12 @@ class Engine:
                                      blocksize=int(fs * 0.1), dtype="float32", callback=cb)
         self.stream.start()
         self._start_threads()
-        self.log(f"Başladı: {dev['name']} @ {fs} Hz, FFT {nfft} ({fs / nfft:.2f} Hz/bin), "
-                 f"Doppler aralığı {self.dop_axis[0]:+.0f}…{self.dop_axis[-1]:+.0f} Hz. "
-                 f"İlk ~5 s gürültü tabanı öğreniliyor.")
+        self.log(f"Started: {dev['name']} @ {fs} Hz, FFT {nfft} ({fs / nfft:.2f} Hz/bin), "
+                 f"Doppler range {self.dop_axis[0]:+.0f}…{self.dop_axis[-1]:+.0f} Hz. "
+                 f"Learning the noise floor for the first ~5 s.")
 
     def start_replay(self, cfg, path, speed="4"):
-        """Kaydedilmiş WAV'i (yanındaki .json ile) canlıymış gibi işler."""
+        """Process a recorded WAV and its metadata as a live stream."""
         import wave
         path = Path(path)
         meta = {}
@@ -1207,10 +1198,10 @@ class Engine:
         nch, sw = wf.getnchannels(), wf.getsampwidth()
         if sw != 2:
             wf.close()
-            raise ValueError("Yalnızca 16-bit PCM WAV destekleniyor")
+            raise ValueError("Only 16-bit PCM WAV is supported")
         t_start = float(meta.get("t_start", path.stat().st_mtime - wf.getnframes() / fs))
         if "t_start" not in meta:
-            self.log("Uyarı: .json yok, başlangıç zamanı dosya tarihinden tahmin edildi (eşleşme bozulabilir)")
+            self.log("Missing JSON metadata. The start time was estimated from the file timestamp, which can affect matching.")
         nfft = self._setup(cfg, fs)
         self.replaying = True
         self.recorder = None
@@ -1243,15 +1234,15 @@ class Engine:
             while not self.audio_q.empty() and not self._stop.is_set():
                 time.sleep(0.2)
             time.sleep(0.5)
-            with self.lock:                      # kayıt bitti: açık izleri kapat
+            with self.lock:
                 self.tracker.update(t_start + total + TRACK_GAP_S + 1.0, [],
                                     float(self.cfg.get("snr_thr_db", 9.0)))
-            self.log(f"WAV oynatma bitti: {path.name}")
+            self.log(f"WAV playback finished: {path.name}")
             self.events.put(("replay_done", str(path)))
 
         self._start_threads(feeder)
-        self.log(f"WAV oynatılıyor: {path.name} ({total:.0f} s, {fs} Hz, hız {speed}x), "
-                 f"telsiz {float(cfg['dial_mhz']):.6f} MHz {cfg['mode']}")
+        self.log(f"Playing WAV: {path.name} ({total:.0f} s, {fs} Hz, speed {speed}x), "
+                 f"receiver {float(cfg['dial_mhz']):.6f} MHz {cfg['mode']}")
 
     def stop(self):
         self._stop.set()
@@ -1268,7 +1259,6 @@ class Engine:
         if self.recorder is not None:
             self.recorder.close()
             self.recorder = None
-        # açık izleri kapatıp kaydet
         with self.lock:
             for tr in list(self.tracker.active):
                 tr.closed = True
@@ -1277,9 +1267,7 @@ class Engine:
             self.tracker.active = []
         self._run_matches(force_all=True)
         self.running = False
-        self.log("Durduruldu")
-
-    # --- tek bir ses bloğunu işle (canlı ve test ortak) ---
+        self.log("Stopped")
     def process_block(self, x, t):
         thr = float(self.cfg.get("snr_thr_db", 9.0))
         if self.recorder is not None:
@@ -1298,7 +1286,7 @@ class Engine:
                 self.disp.push(tc, row)
 
     def clock(self):
-        """Ses verisinin zamanı (canlıda ≈ şimdi, WAV oynatmada kaydın zamanı)."""
+        """Return the live or recorded audio timestamp."""
         if self.disp is not None and self.disp.t_last is not None:
             return self.disp.t_last
         return time.time()
@@ -1312,7 +1300,7 @@ class Engine:
             try:
                 self.process_block(x, t)
             except Exception:
-                self.log("İşleme hatası:\n" + traceback.format_exc())
+                self.log("Processing error:\n" + traceback.format_exc())
 
     def _match_loop(self):
         last_pred = last_moon = 0.0
@@ -1334,7 +1322,7 @@ class Engine:
                     with self.lock:
                         self.preds = p
             except Exception:
-                self.log("Eşleştirme hatası:\n" + traceback.format_exc())
+                self.log("Matching error:\n" + traceback.format_exc())
 
     def _update_moon(self, now):
         if self.moon is None:
@@ -1346,7 +1334,7 @@ class Engine:
                 with self.lock:
                     self.moon_info = mi
             except Exception as e:
-                self.log(f"Ay hesabı hatası: {e}")
+                self.log(f"Lunar calculation error: {e}")
 
     def _run_matches(self, force_all=False):
         jobs = []
@@ -1360,7 +1348,7 @@ class Engine:
                     continue
                 pts = np.array(tr.pts)
                 if mi and mi.get("visible") and abs(np.median(pts[:, 1]) - mi["fd"]) < 15 and abs(tr.slope) < 1.0:
-                    tr.kind, tr.status = "MOON", "AY"
+                    tr.kind, tr.status = "MOON", "MOON"
                     if tr.closed:
                         tr.finalized = True
                     continue
@@ -1381,10 +1369,10 @@ class Engine:
         self._link_fragments(cfg)
 
     def _learn_offset(self, tr, cfg):
-        """Uzun ve net eşleşmelerden telsizin kalan frekans hatasını öğren (medyan)."""
+        """Learn the median residual frequency offset from clear long tracks."""
         b = tr.best()
         thr = float(cfg.get("rms_thr_hz", 8.0))
-        if tr.status != "EŞLEŞTİ" or b is None or tr.span < 15.0 or b["rms"] > 0.6 * thr:
+        if tr.status != "MATCHED" or b is None or tr.span < 15.0 or b["rms"] > 0.6 * thr:
             return
         base = cfg.get("learned_offset")
         total = (float(base) if base is not None else 0.0) + b["offset"]
@@ -1395,16 +1383,16 @@ class Engine:
             with self.lock:
                 self.cfg["learned_offset"] = new
             self.events.put(("offset", new))
-            self.log(f"Öğrenilen frekans ofseti: {new:+.1f} Hz ({len(self._off_hist)} eşleşmeden)")
+            self.log(f"Learned frequency offset: {new:+.1f} Hz ({len(self._off_hist)} matches)")
 
     def _link_fragments(self, cfg):
-        """UNKNOWN kalan kısa parçayı, aynı zaman diliminde eşleşmiş bir izin cismine yakınsa ona bağla."""
+        """Link a short unmatched fragment to a nearby match of the same object."""
         thr = float(cfg.get("rms_thr_hz", 10.0))
         with self.lock:
             trs = [tr for tr in self.tracker.all() if tr.kind == "SAT" and tr.result]
-            matched = [(tr, tr.best()) for tr in trs if tr.status == "EŞLEŞTİ" and tr.best()]
+            matched = [(tr, tr.best()) for tr in trs if tr.status == "MATCHED" and tr.best()]
             for tr in trs:
-                if tr.status not in ("UNKNOWN", "KISA"):
+                if tr.status not in ("UNKNOWN", "SHORT"):
                     continue
                 pool = tr.result.get("cands") or tr.result.get("near")
                 if not pool:
@@ -1415,7 +1403,7 @@ class Engine:
                 for other, b in matched:
                     if (b["norad"] == nr["norad"] and other is not tr
                             and tr.t0 < other.t_last + 60 and tr.t_last > other.t0 - 60):
-                        tr.status = "PARÇA"
+                        tr.status = "FRAGMENT"
                         tr.result["cands"] = [nr]
                         tr.result["fragment_of"] = other.id
                         break
@@ -1447,7 +1435,7 @@ class Engine:
         best = tr.best()
         alts = "; ".join(f"{c['name']}[{c['norad']}] {c['rms']:.1f}Hz" for c in (r.get("cands") or [])[1:5])
         if not alts and r.get("near"):
-            alts = "yakın(eşleşmeyen): " + "; ".join(
+            alts = "nearest rejected candidates: " + "; ".join(
                 f"{c['name']}[{c['norad']}] {c['rms']:.1f}Hz" for c in r["near"])
         row = {
             "utc_start": utc_str(tr.t0, "%Y-%m-%d %H:%M:%S"),
@@ -1470,15 +1458,15 @@ class Engine:
                 "graves_sector": best["sector"], "rcs_cat_m2": f"{best['rcs_cat']:.2f}",
                 "rcs_est_m2": f"{best['rcs_est']:.2f}" if best["rcs_est"] is not None else "",
             })
-            if (tr.status == "EŞLEŞTİ" and best["norad"] in CALIB_IDS
-                    and not best["rcs_src"].startswith("tahmin")):
+            if (tr.status == "MATCHED" and best["norad"] in CALIB_IDS
+                    and not best["rcs_src"].startswith("estimate")):
                 k_new = best["sigma_index_db"] - 10 * math.log10(best["rcs_cat"])
                 with self.lock:
                     k_old = self.cfg.get("calib_K")
                     k = k_new if k_old is None else 0.7 * float(k_old) + 0.3 * k_new
                     self.cfg["calib_K"] = k
                 self.events.put(("calib", k))
-                self.log(f"σ kalibrasyonu güncellendi ({best['name']}): K = {k:.1f} dB")
+                self.log(f"RCS calibration updated ({best['name']}): K = {k:.1f} dB")
         try:
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             p = LOG_DIR / f"echoes_{utc_str(tr.t0, '%Y%m%d')}.csv"
@@ -1489,94 +1477,94 @@ class Engine:
                     w.writeheader()
                 w.writerow(row)
         except Exception as e:
-            self.log(f"CSV yazılamadı: {e}")
+            self.log(f"Could not write CSV: {e}")
         self.events.put(("final", tr.id))
 
 
 # --------------------------------------------------------------------------
-# Detay metni (GUI ve self-test ortak)
+# Details metni (GUI ve self-test ortak)
 # --------------------------------------------------------------------------
 def describe_track(tr, tracks_by_id=None):
     r = tr.result or {}
     m = r.get("meas") or Matcher.measure(np.array(tr.pts))
-    lines = [f"İz #{tr.id}   {utc_str(tr.t0)}–{utc_str(tr.t_last)} UTC   ({tr.span:.0f} s, {tr.n} nokta)   "
-             f"Durum: {tr.status}" + ("   [kapandı]" if tr.closed else "   [devam ediyor]"),
-             f"Ölçüm: f_orta={m['f_mid']:+.1f} Hz   eğim={m['slope']:+.2f} Hz/s   tepe SNR={tr.peak:.1f} dB   "
+    lines = [f"Track #{tr.id}   {utc_str(tr.t0)}–{utc_str(tr.t_last)} UTC   ({tr.span:.0f} s, {tr.n} points)   "
+             f"Status: {tr.status}" + ("   [closed]" if tr.closed else "   [active]"),
+             f"Measurement: midpoint f={m['f_mid']:+.1f} Hz   slope={m['slope']:+.2f} Hz/s   peak SNR={tr.peak:.1f} dB   "
              f"d(Rt+Rr)/dt={m['rr_sum_kms']:+.2f} km/s"
-             + (f"   sıfır geçişi {utc_str(m['zero_cross'])}" if m.get("zero_cross") else "")]
+             + (f"   zero crossing {utc_str(m['zero_cross'])}" if m.get("zero_cross") else "")]
     if tr.par:
         other = tracks_by_id.get(tr.par[0]) if tracks_by_id else None
         nm = ""
         if other is not None and other.best():
             nm = f" → {other.best()['name']} [{other.best()['norad']}]"
-        lines.append(f"PARALEL İZ: #{tr.par[0]} ile aynı şekil, Δf = {tr.par[1]:+.1f} Hz{nm}  "
-                     f"(aynı cisim farklı GRAVES taşıyıcısı olabilir — Δf'yi 'Taşıyıcı ofsetleri'ne ekleyin)")
+        lines.append(f"PARALLEL TRACK: same shape as #{tr.par[0]}, Δf = {tr.par[1]:+.1f} Hz{nm}  "
+                     f"(possibly the same object on another GRAVES carrier. Add Δf to Carrier offsets.)")
     if r.get("fragment_of"):
-        lines.append(f"PARÇA: Aynı geçişin #{r['fragment_of']} numaralı izinin parçası (kısa olduğu için "
-                     f"tek başına eşik dışında kaldı).")
+        lines.append(f"FRAGMENT: Part of track #{r['fragment_of']} from the same pass ("
+                     f"too short to match on its own).")
     if r.get("n_checked") is not None:
-        lines.append(f"Geometrik olarak uygun {r.get('n_checked', 0)} cisim kontrol edildi.")
+        lines.append(f"Checked {r.get('n_checked', 0)} geometrically eligible objects.")
 
     def fmt(i, c):
-        rcs_e = f"σ_tahmin ≈ {c['rcs_est']:.2g} m²" if c["rcs_est"] is not None else \
-            f"σ-indeks {c['sigma_index_db']:.1f} dB (ISS kalibrasyonu yok)"
+        rcs_e = f"σ_estimate ≈ {c['rcs_est']:.2g} m²" if c["rcs_est"] is not None else \
+            f"σ-indeks {c['sigma_index_db']:.1f} dB (ISS calibration unavailable)"
         return [f" {i}) {c['name']} [{c['norad']}] {c['type'] or ''}   RMS {c['rms']:.1f} Hz   Δt {c['dt']:+.2f} s   "
-                f"ofset {c['offset']:+.1f} Hz   taşıyıcı {c['carrier']:+.0f} Hz   uyum %{100 * c['inlier']:.0f}",
-                f"    Yükseklik {c['alt_km']:.0f} km   hız {c['speed_kms']:.2f} km/s   "
-                f"Senden az {c['az_rx']:.1f}° el {c['el_rx']:.1f}°  menzil {c['rng_rx']:.0f} km",
-                f"    GRAVES'ten az {c['az_tx']:.1f}° el {c['el_tx']:.1f}°  "
-                f"(sektör {c['sector'] or 'dışı'}{'' if c['in_zone'] else ', tarama bölgesi dışı'})  Rt {c['rng_tx']:.0f} km",
-                f"    RCS katalog {c['rcs_cat']:.2g} m² ({c['rcs_src']})   {rcs_e}   "
-                f"anten {c['gain_db']:+.1f} dB (eksenden {c['off_axis']:.0f}°)"]
+                f"offset {c['offset']:+.1f} Hz   carrier {c['carrier']:+.0f} Hz   inliers {100 * c['inlier']:.0f}%",
+                f"    Altitude {c['alt_km']:.0f} km   speed {c['speed_kms']:.2f} km/s   "
+                f"Receiver az {c['az_rx']:.1f}° el {c['el_rx']:.1f}°  range {c['rng_rx']:.0f} km",
+                f"    GRAVES az {c['az_tx']:.1f}° el {c['el_tx']:.1f}°  "
+                f"(sector {c['sector'] or 'none'}{'' if c['in_zone'] else ', outside scan zone'})  Rt {c['rng_tx']:.0f} km",
+                f"    Catalog RCS {c['rcs_cat']:.2g} m² ({c['rcs_src']})   {rcs_e}   "
+                f"antenna {c['gain_db']:+.1f} dB (off axis {c['off_axis']:.0f}°)"]
 
     if r.get("cands"):
-        lines.append("Adaylar:")
+        lines.append("Candidates:")
         for i, c in enumerate(r["cands"], 1):
             lines += fmt(i, c)
-    if r.get("status") == "KISA":
-        lines.append(f"KISA PING: iz {LONG_SPAN_S:.0f} s'den kısa; kısa bir izin eğimine gökyüzündeki birçok "
-                     f"cisim uyabildiği için kesin atama yapılmıyor"
-                     + (f" ({r.get('n_accept', 0)} cisim eşik içinde)." if r.get("n_accept") else "."))
-    elif r.get("status") == "OLASI":
-        lines.append("OLASI: kısa ping, eşik içinde tek ve çok iyi uyan aday var (kesin değil).")
+    if r.get("status") == "SHORT":
+        lines.append(f"SHORT PING: A track under {LONG_SPAN_S:.0f} s can fit many "
+                     f"objects, so identification remains uncertain"
+                     + (f" ({r.get('n_accept', 0)} objects within threshold)." if r.get("n_accept") else "."))
+    elif r.get("status") == "POSSIBLE":
+        lines.append("POSSIBLE: One strong candidate for this short ping.")
     if r.get("status") == "UNKNOWN":
-        lines.append("Katalogdaki hiçbir cisim bu Doppler eğrisine uymadı → UNKNOWN.")
-        lines.append("Olası nedenler: kataloğa girmemiş/eski TLE'li cisim (Space-Track tam kataloğunu deneyin), "
-                     "manevra, yanlış frekans/ofset ayarı.")
+        lines.append("No catalog object matched this Doppler curve.")
+        lines.append("Possible causes include missing or stale TLEs (try Space-Track), "
+                     "an orbital maneuver, or incorrect receiver frequency or offset.")
         if r.get("near"):
-            lines.append("En yakın (ama eşik dışı) cisimler:")
+            lines.append("Nearest candidates outside the threshold:")
             for i, c in enumerate(r["near"], 1):
                 lines += fmt(i, c)
     return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
-# Arayüz (Tkinter + Matplotlib)
+# Interface (Tkinter + Matplotlib)
 # --------------------------------------------------------------------------
-STATUS_COLORS = {"EŞLEŞTİ": "#3ddc84", "BELİRSİZ": "#ffb300", "UNKNOWN": "#ff4d4d",
-                 "İZLENİYOR": "#ffffff", "AY": "#ffff66", "METEOR": "#66e0ff", "PARALEL": "#d58cff",
-                 "PARÇA": "#9fd3a0", "OLASI": "#c6e377", "KISA": "#9e9e9e"}
-LABELLED = {"EŞLEŞTİ", "BELİRSİZ", "UNKNOWN", "OLASI", "PARALEL", "PARÇA", "AY"}
+STATUS_COLORS = {"MATCHED": "#3ddc84", "AMBIGUOUS": "#ffb300", "UNKNOWN": "#ff4d4d",
+                 "TRACKING": "#ffffff", "MOON": "#ffff66", "METEOR": "#66e0ff", "PARALLEL": "#d58cff",
+                 "FRAGMENT": "#9fd3a0", "POSSIBLE": "#c6e377", "SHORT": "#9e9e9e"}
+LABELLED = {"MATCHED", "AMBIGUOUS", "UNKNOWN", "POSSIBLE", "PARALLEL", "FRAGMENT", "MOON"}
 
 FIELDS = [
-    ("dial_mhz", "Telsiz frekansı (MHz)", float),
-    ("ref_err_10mhz_hz", "10 MHz'de ölçülen hata (Hz)", float),
+    ("dial_mhz", "Receiver frequency (MHz)", float),
+    ("ref_err_10mhz_hz", "Measured error at 10 MHz (Hz)", float),
     ("locator", "Locator", str),
-    ("rx_alt_m", "İstasyon yüksekliği (m)", float),
-    ("ant_az", "Anten azimut (°)", float),
-    ("ant_el", "Anten elevasyon (°)", float),
-    ("ant_bw", "Anten hüzme genişliği (°)", float),
-    ("ant_fb_db", "Anten ön/arka (dB)", float),
-    ("snr_thr_db", "Tespit SNR eşiği (dB)", float),
-    ("rms_thr_hz", "Eşleşme RMS eşiği (Hz)", float),
-    ("max_offset_hz", "Maks. frekans ofseti (±Hz)", float),
-    ("max_dt_s", "Maks. TLE zaman kayması (±s)", float),
-    ("carriers", "GRAVES taşıyıcı ofsetleri (Hz)", str),
-    ("audio_lo", "Ses alt sınır (Hz)", float),
-    ("audio_hi", "Ses üst sınır (Hz)", float),
-    ("waterfall_s", "Şelale süresi (s)", float),
-    ("pred_n", "Tahmin eğrisi sayısı", int),
-    ("rotator_port", "Rotor COM (GS-232, boş=yok)", str),
+    ("rx_alt_m", "Station altitude (m)", float),
+    ("ant_az", "Antenna azimuth (°)", float),
+    ("ant_el", "Antenna elevation (°)", float),
+    ("ant_bw", "Antenna beamwidth (°)", float),
+    ("ant_fb_db", "Antenna front-to-back ratio (dB)", float),
+    ("snr_thr_db", "Detection SNR threshold (dB)", float),
+    ("rms_thr_hz", "Match RMS threshold (Hz)", float),
+    ("max_offset_hz", "Max frequency offset (±Hz)", float),
+    ("max_dt_s", "Max TLE time shift (±s)", float),
+    ("carriers", "GRAVES carrier offsets (Hz)", str),
+    ("audio_lo", "Low audio cutoff (Hz)", float),
+    ("audio_hi", "High audio cutoff (Hz)", float),
+    ("waterfall_s", "Waterfall duration (s)", float),
+    ("pred_n", "Prediction overlay count", int),
+    ("rotator_port", "Rotor COM (GS-232, optional)", str),
     ("rotator_baud", "Rotor baud", int),
 ]
 LIVE_KEYS = {"ant_az", "ant_el", "ant_bw", "ant_fb_db", "snr_thr_db", "rms_thr_hz", "max_offset_hz",
@@ -1600,7 +1588,7 @@ class App:
         try:
             self.engine.set_cfg(self.cfg)
         except Exception as e:
-            self.log(f"Locator hatası: {e}")
+            self.log(f"Locator error: {e}")
             self.cfg["locator"] = DEFAULTS["locator"]
             self.engine.set_cfg(self.cfg)
 
@@ -1618,18 +1606,18 @@ class App:
 
         # --- ayar paneli ---
         r = 0
-        ttk.Label(left, text="Ses kartı").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="Audio input").grid(row=r, column=0, sticky="w")
         self.dev_var = tk.StringVar()
         self.dev_cb = ttk.Combobox(left, textvariable=self.dev_var, width=42, state="readonly")
         self.dev_cb.grid(row=r, column=1, sticky="we")
         ttk.Button(left, text="↻", width=3, command=self.refresh_devices).grid(row=r, column=2)
         r += 1
-        ttk.Label(left, text="Örnekleme (Hz)").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="Sample rate (Hz)").grid(row=r, column=0, sticky="w")
         self.fs_var = tk.StringVar(value=str(self.cfg["samplerate"]))
         ttk.Combobox(left, textvariable=self.fs_var, values=["48000", "44100", "96000"], width=10,
                      state="readonly").grid(row=r, column=1, sticky="w")
         r += 1
-        ttk.Label(left, text="Mod").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="Mode").grid(row=r, column=0, sticky="w")
         self.mode_var = tk.StringVar(value=self.cfg["mode"])
         ttk.Combobox(left, textvariable=self.mode_var, values=["USB", "LSB"], width=10,
                      state="readonly").grid(row=r, column=1, sticky="w")
@@ -1642,58 +1630,56 @@ class App:
             self.vars[key] = v
             r += 1
         self.pred_var = tk.BooleanVar(value=bool(self.cfg.get("show_pred", True)))
-        ttk.Checkbutton(left, text="Beklenen Doppler eğrilerini çiz", variable=self.pred_var).grid(
+        ttk.Checkbutton(left, text="Show predicted Doppler curves", variable=self.pred_var).grid(
             row=r, column=0, columnspan=2, sticky="w")
         r += 1
         self.zone_var = tk.BooleanVar(value=bool(self.cfg.get("zone_only", True)))
-        ttk.Checkbutton(left, text="Yalnızca GRAVES'in aydınlattığı bölgedeki cisimler",
+        ttk.Checkbutton(left, text="Restrict matching to the GRAVES scan zone",
                         variable=self.zone_var).grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
         self.pings_var = tk.BooleanVar(value=bool(self.cfg.get("show_pings", False)))
-        ttk.Checkbutton(left, text="Kısa pingleri (KISA) tabloda/etiketle göster",
+        ttk.Checkbutton(left, text="Show short pings in the table and waterfall",
                         variable=self.pings_var).grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
         self.rec_var = tk.BooleanVar(value=bool(self.cfg.get("record_wav", False)))
-        ttk.Checkbutton(left, text="Sesi WAV olarak kaydet (sonra tekrar oynatmak için)",
+        ttk.Checkbutton(left, text="Record audio to WAV",
                         variable=self.rec_var).grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
-        ttk.Label(left, text="WAV oynatma hızı").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="WAV playback speed").grid(row=r, column=0, sticky="w")
         self.speed_var = tk.StringVar(value=str(self.cfg.get("replay_speed", "4")))
         ttk.Combobox(left, textvariable=self.speed_var, values=["1", "2", "4", "8", "max"], width=10,
                      state="readonly").grid(row=r, column=1, sticky="w")
         r += 1
         ttk.Separator(left).grid(row=r, column=0, columnspan=3, sticky="we", pady=4)
         r += 1
-        ttk.Label(left, text="Space-Track kullanıcı").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="Space-Track username").grid(row=r, column=0, sticky="w")
         self.st_user = tk.StringVar(value=self.cfg.get("spacetrack_user", ""))
         ttk.Entry(left, textvariable=self.st_user, width=22).grid(row=r, column=1, sticky="w")
         r += 1
-        ttk.Label(left, text="Space-Track şifre").grid(row=r, column=0, sticky="w")
+        ttk.Label(left, text="Space-Track password").grid(row=r, column=0, sticky="w")
         self.st_pass = tk.StringVar(value="")
         ttk.Entry(left, textvariable=self.st_pass, width=22, show="*").grid(row=r, column=1, sticky="w")
         r += 1
         bf = ttk.Frame(left)
         bf.grid(row=r, column=0, columnspan=3, pady=6, sticky="we")
-        self.btn_start = ttk.Button(bf, text="▶ Başlat", command=self.on_start)
+        self.btn_start = ttk.Button(bf, text="▶ Start", command=self.on_start)
         self.btn_start.pack(side="left", padx=2)
-        self.btn_stop = ttk.Button(bf, text="■ Durdur", command=self.on_stop, state="disabled")
+        self.btn_stop = ttk.Button(bf, text="■ Stop", command=self.on_stop, state="disabled")
         self.btn_stop.pack(side="left", padx=2)
-        ttk.Button(bf, text="Uygula", command=self.on_apply).pack(side="left", padx=2)
-        ttk.Button(bf, text="TLE güncelle", command=lambda: self.update_catalog(True)).pack(side="left", padx=2)
+        ttk.Button(bf, text="Apply", command=self.on_apply).pack(side="left", padx=2)
+        ttk.Button(bf, text="Update TLEs", command=lambda: self.update_catalog(True)).pack(side="left", padx=2)
         r += 1
         bf2 = ttk.Frame(left)
         bf2.grid(row=r, column=0, columnspan=3, pady=2, sticky="we")
-        self.btn_replay = ttk.Button(bf2, text="WAV oynat…", command=self.on_replay)
+        self.btn_replay = ttk.Button(bf2, text="Play WAV…", command=self.on_replay)
         self.btn_replay.pack(side="left", padx=2)
-        ttk.Button(bf2, text="Öğrenilen ofseti sıfırla", command=self.reset_offset).pack(side="left", padx=2)
+        ttk.Button(bf2, text="Reset learned offset", command=self.reset_offset).pack(side="left", padx=2)
         r += 1
         self.info_var = tk.StringVar(value="")
         ttk.Label(left, textvariable=self.info_var, justify="left", wraplength=360).grid(
             row=r, column=0, columnspan=3, sticky="w")
         r += 1
-        ttk.Button(left, text="Log klasörünü aç", command=self.open_logs).grid(row=r, column=0, sticky="w")
-
-        # --- şelale ---
+        ttk.Button(left, text="Open log folder", command=self.open_logs).grid(row=r, column=0, sticky="w")
         top = ttk.Frame(right)
         right.add(top, weight=3)
         self.fig = Figure(figsize=(10, 5.5), dpi=100, facecolor="#111")
@@ -1711,8 +1697,8 @@ class App:
         tf = ttk.Frame(bottom)
         bottom.add(tf, weight=3)
         cols = ("id", "utc", "durum", "aday", "norad", "rms", "alt", "hiz", "azel", "graves", "snr", "rcs", "alt2")
-        heads = ("#", "Başlangıç UTC", "Durum", "En olası cisim", "NORAD", "RMS Hz", "Yük. km",
-                 "Hız km/s", "Az/El (senden)", "GRAVES az/el/sek", "SNR dB", "σ m²", "Diğer adaylar")
+        heads = ("#", "Start UTC", "Status", "Best candidate", "NORAD", "RMS Hz", "Alt. km",
+                 "Speed km/s", "Receiver az/el", "GRAVES az/el/sector", "SNR dB", "σ m²", "Other candidates")
         widths = (40, 80, 85, 190, 60, 60, 60, 60, 100, 120, 55, 70, 260)
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", height=12)
         for c, h, w in zip(cols, heads, widths):
@@ -1723,13 +1709,13 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         for st, col in STATUS_COLORS.items():
-            self.tree.tag_configure(st, background=col if st not in ("İZLENİYOR",) else "#f0f0f0")
+            self.tree.tag_configure(st, background=col if st not in ("TRACKING",) else "#f0f0f0")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         df = ttk.Notebook(bottom)
         bottom.add(df, weight=2)
         self.detail = tk.Text(df, wrap="word", font=("Consolas", 9), width=95)
         self.logtxt = tk.Text(df, wrap="word", font=("Consolas", 9))
-        df.add(self.detail, text="Detay")
+        df.add(self.detail, text="Details")
         df.add(self.logtxt, text="Log")
         self.selected_id = None
 
@@ -1740,8 +1726,6 @@ class App:
         self.root.after(500, self.refresh_plot)
         self.root.after(1000, self.refresh_table)
         self.root.after(200, self.pump)
-
-    # --- yardımcılar ---
     def log(self, msg):
         self.logq.put(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
@@ -1763,7 +1747,7 @@ class App:
                     self.cfg["learned_offset"] = val
                     save_config(self.cfg)
                 elif ev == "replay_done":
-                    self.log("Oynatma bitti — sonuçlar tabloda. Yeni işlem için Durdur'a basın.")
+                    self.log("Playback finished. Results are in the table. Press Stop before starting another session.")
         except queue.Empty:
             pass
         self.update_info()
@@ -1773,27 +1757,27 @@ class App:
         e = self.engine
         cat = e.catalog
         k = self.cfg.get("calib_K")
-        s = [f"Katalog: {len(cat)} cisim" +
-             (f" (yüklendi {datetime.fromtimestamp(cat.loaded_at).strftime('%d.%m %H:%M')})" if cat.loaded_at else "")]
+        s = [f"Catalog: {len(cat)} objects" +
+             (f" (loaded {datetime.fromtimestamp(cat.loaded_at).strftime('%d.%m %H:%M')})" if cat.loaded_at else "")]
         if e.geo:
-            s.append(f"İstasyon: {e.geo.rx_lat:.4f}, {e.geo.rx_lon:.4f}")
+            s.append(f"Station: {e.geo.rx_lat:.4f}, {e.geo.rx_lon:.4f}")
         try:
             off = float(self.vars["ref_err_10mhz_hz"].get()) * 14.305
-            s.append(f"143 MHz düzeltmesi: {off:+.1f} Hz")
+            s.append(f"143 MHz correction: {off:+.1f} Hz")
         except ValueError:
             pass
         lo = self.cfg.get("learned_offset")
-        s.append(f"Öğrenilen ofset: {'%+.1f Hz' % lo if lo is not None else 'henüz yok (uzun net eşleşme bekleniyor)'}")
-        s.append(f"σ kalibrasyonu (ISS): {'K=%.1f dB' % k if k is not None else 'yok'}")
+        s.append(f"Learned offset: {'%+.1f Hz' % lo if lo is not None else 'pending a clear match on a long track'}")
+        s.append(f"RCS calibration (ISS): {'K=%.1f dB' % k if k is not None else 'unavailable'}")
         if e.running:
             if e.spec is not None and not e.spec.ready:
-                s.append("Gürültü tabanı öğreniliyor…")
-            s.append(f"{'WAV OYNATMA  ' if e.replaying else ''}Meteor: {e.tracker.meteors}   "
-                     f"Aktif iz: {len(e.tracker.active)}   Statik/darbe karesi: {e.impulses}   Taşma: {e.overflows}")
+                s.append("Learning the noise floor…")
+            s.append(f"{'WAV PLAYBACK  ' if e.replaying else ''}Meteor: {e.tracker.meteors}   "
+                     f"Active tracks: {len(e.tracker.active)}   Impulse frames: {e.impulses}   Overruns: {e.overflows}")
         mi = e.moon_info
         if mi:
-            s.append(f"Ay: {'görünür' if mi['visible'] else 'görünmez'} (GRAVES el {mi['el_tx']:.0f}°, "
-                     f"sen el {mi['el_rx']:.0f}°), Doppler {mi['fd']:+.0f} Hz")
+            s.append(f"Moon: {'visible' if mi['visible'] else 'below horizon'} (GRAVES el {mi['el_tx']:.0f}°, "
+                     f"receiver el {mi['el_rx']:.0f}°), Doppler {mi['fd']:+.0f} Hz")
         self.info_var.set("\n".join(s))
 
     def refresh_devices(self):
@@ -1805,7 +1789,7 @@ class App:
                              for i, d in enumerate(devs) if d["max_input_channels"] > 0]
         except Exception as e:
             self.dev_list = []
-            self.log(f"Ses kartları listelenemedi: {e}")
+            self.log(f"Could not list audio inputs: {e}")
         self.dev_cb["values"] = [x[1] for x in self.dev_list]
         want = self.cfg.get("device", "")
         for i, lbl in self.dev_list:
@@ -1825,7 +1809,7 @@ class App:
             try:
                 cfg[key] = typ(raw) if typ is not str else raw
             except ValueError:
-                raise ValueError(f"'{label}' geçersiz: {raw}")
+                raise ValueError(f"'{label}' is invalid: {raw}")
         locator_to_latlon(cfg["locator"])
         cfg["samplerate"] = int(self.fs_var.get())
         cfg["mode"] = self.mode_var.get()
@@ -1837,7 +1821,7 @@ class App:
         cfg["device"] = self.dev_var.get()
         cfg["spacetrack_user"] = self.st_user.get().strip()
         if cfg["audio_hi"] <= cfg["audio_lo"] + 200:
-            raise ValueError("Ses aralığı çok dar")
+            raise ValueError("Audio bandwidth is too narrow")
         return cfg
 
     def on_apply(self):
@@ -1845,42 +1829,42 @@ class App:
         try:
             new = self.read_form()
         except ValueError as e:
-            messagebox.showerror("Ayar hatası", str(e))
+            messagebox.showerror("Settings error", str(e))
             return
         if self.engine.running:
             changed = [k for k in new if new.get(k) != self.cfg.get(k) and k not in LIVE_KEYS
                        and k not in ("device", "show_pred", "rotator_port", "rotator_baud", "spacetrack_user")]
             if changed:
-                self.log("Not: frekans/mod/ses ayarları Durdur→Başlat sonrası geçerli olur: " + ", ".join(changed))
+                self.log("Restart reception to apply these receiver and audio settings: " + ", ".join(changed))
                 for k in changed:
                     new[k] = self.cfg[k]
         self.cfg = new
         self.engine.set_cfg(self.cfg)
         save_config(self.cfg)
         self.restart_rotator()
-        self.log("Ayarlar uygulandı")
+        self.log("Settings applied")
 
     def on_start(self):
         from tkinter import messagebox
         try:
             self.cfg = self.read_form()
         except ValueError as e:
-            messagebox.showerror("Ayar hatası", str(e))
+            messagebox.showerror("Settings error", str(e))
             return
         sel = self.dev_var.get()
         idx = next((i for i, lbl in self.dev_list if lbl == sel), None)
         if idx is None:
-            messagebox.showerror("Ses kartı", "Önce ses kartını seçin")
+            messagebox.showerror("Audio input", "Select an audio input first")
             return
         if len(self.engine.catalog) == 0:
-            if not messagebox.askyesno("Katalog boş", "TLE kataloğu henüz yüklenmedi. Yine de başlatılsın mı?"):
+            if not messagebox.askyesno("Catalog empty", "The TLE catalog has not loaded. Start anyway?"):
                 return
         save_config(self.cfg)
         try:
             self.engine.start(self.cfg, idx)
         except Exception as e:
-            messagebox.showerror("Başlatılamadı", f"{e}\n\nİpucu: MME veya WASAPI altında alıcının bağlı olduğu ses girişini "
-                                                  f"ve 48000 Hz'i deneyin.")
+            messagebox.showerror("Could not start", f"{e}\n\nTry the receiver's audio input under MME or WASAPI "
+                                                  f"at 48000 Hz.")
             return
         self.im = None
         self.btn_start.configure(state="disabled")
@@ -1893,17 +1877,17 @@ class App:
         try:
             self.cfg = self.read_form()
         except ValueError as e:
-            messagebox.showerror("Ayar hatası", str(e))
+            messagebox.showerror("Settings error", str(e))
             return
-        path = filedialog.askopenfilename(title="Kayıt seç", initialdir=str(LOG_DIR),
-                                          filetypes=[("WAV", "*.wav"), ("Tümü", "*.*")])
+        path = filedialog.askopenfilename(title="Select recording", initialdir=str(LOG_DIR),
+                                          filetypes=[("WAV", "*.wav"), ("All files", "*.*")])
         if not path:
             return
         save_config(self.cfg)
         try:
             self.engine.start_replay(self.cfg, path, self.cfg.get("replay_speed", "4"))
         except Exception as e:
-            messagebox.showerror("Oynatılamadı", str(e))
+            messagebox.showerror("Could not play recording", str(e))
             return
         self.im = None
         self.btn_start.configure(state="disabled")
@@ -1916,7 +1900,7 @@ class App:
         with self.engine.lock:
             self.engine.cfg["learned_offset"] = None
         save_config(self.cfg)
-        self.log("Öğrenilen ofset sıfırlandı")
+        self.log("Learned offset reset")
 
     def on_stop(self):
         threading.Thread(target=self.engine.stop, daemon=True).start()
@@ -1940,7 +1924,7 @@ class App:
         if os.name == "nt":
             os.startfile(str(LOG_DIR))
         else:
-            self.log(f"Log klasörü: {LOG_DIR}")
+            self.log(f"Log folder: {LOG_DIR}")
 
     def update_catalog(self, force):
         user, pw = self.st_user.get().strip(), self.st_pass.get()
@@ -1949,16 +1933,16 @@ class App:
             cat = self.engine.catalog
             try:
                 if force or len(cat) == 0:
-                    self.log("TLE kontrol ediliyor / indiriliyor…")
+                    self.log("Checking and downloading TLEs…")
                 cat.update(force=force, st_user=user, st_pass=pw,
                            max_age_h=float(self.cfg.get("tle_max_age_h", 12)), log=self.log)
                 cat.load(log=self.log)
                 self.engine.matcher.reset()
             except Exception as e:
-                self.log(f"Katalog hatası: {e}")
+                self.log(f"Catalog error: {e}")
         threading.Thread(target=work, daemon=True).start()
 
-    # --- rotor okuma (K3NG / GS-232) ---
+    # --- rotator polling (K3NG / GS-232) ---
     def restart_rotator(self):
         self.rot_stop.set()
         if self.rot_thread is not None:
@@ -1975,14 +1959,14 @@ class App:
         try:
             import serial
         except ImportError:
-            self.log("Rotor okuma için 'pip install pyserial' gerekli")
+            self.log("Rotator support requires pyserial (pip install pyserial)")
             return
         try:
             ser = serial.Serial(port, baud, timeout=1)
         except Exception as e:
-            self.log(f"Rotor portu açılamadı ({port}): {e}")
+            self.log(f"Could not open rotator port ({port}): {e}")
             return
-        self.log(f"Rotor okunuyor: {port}")
+        self.log(f"Polling rotator: {port}")
         last = None
         while not stop.is_set():
             try:
@@ -1998,20 +1982,18 @@ class App:
                         self.engine.set_cfg(self.cfg)
                         self.root.after(0, lambda a=az: self.vars["ant_az"].set(f"{a:.0f}"))
             except Exception as e:
-                self.log(f"Rotor okuma hatası: {e}")
+                self.log(f"Rotator polling error: {e}")
                 stop.wait(5)
             stop.wait(2.0)
         try:
             ser.close()
         except Exception:
             pass
-
-    # --- çizim ---
     def refresh_plot(self):
         try:
             self._draw()
         except Exception:
-            self.log("Çizim hatası:\n" + traceback.format_exc())
+            self.log("Plot error:\n" + traceback.format_exc())
         self.root.after(500, self.refresh_plot)
 
     def _draw(self):
@@ -2033,8 +2015,8 @@ class App:
             self.im = self.ax.imshow(img, aspect="auto", origin="lower", cmap="viridis",
                                      extent=[axis[0], axis[-1], -W, 0], vmin=0, vmax=25,
                                      interpolation="nearest")
-            self.ax.set_xlabel("Doppler (Hz, 143.050 MHz'e göre)", color="w")
-            self.ax.set_ylabel("Zaman (s, şimdi = 0)", color="w")
+            self.ax.set_xlabel("Doppler (Hz, relative to 143.050 MHz)", color="w")
+            self.ax.set_ylabel("Time (s, now = 0)", color="w")
             self.ax.tick_params(colors="w")
             self.ax.set_xlim(axis[0], axis[-1])
             self.ax.set_ylim(-W, 0)
@@ -2057,8 +2039,8 @@ class App:
                 self.overlay.append(ax.text(p["fd"][k], y[k], " " + p["name"][:18], color="w",
                                             alpha=0.6, fontsize=7, va="bottom"))
         if mi and mi.get("visible"):
-            self.overlay.append(ax.axvline(mi["fd"], color=STATUS_COLORS["AY"], lw=0.8, ls=":", alpha=0.8))
-            self.overlay.append(ax.text(mi["fd"], -W * 0.98, " AY", color=STATUS_COLORS["AY"], fontsize=8))
+            self.overlay.append(ax.axvline(mi["fd"], color=STATUS_COLORS["MOON"], lw=0.8, ls=":", alpha=0.8))
+            self.overlay.append(ax.text(mi["fd"], -W * 0.98, " AY", color=STATUS_COLORS["MOON"], fontsize=8))
         show_pings = bool(self.cfg.get("show_pings"))
         for kind, status, pts, tid, best, par in trs:
             col = STATUS_COLORS.get(status, "#ffffff")
@@ -2066,9 +2048,8 @@ class App:
                 self.overlay.append(ax.scatter(pts[:, 1], pts[:, 0] - tnow, s=8, c=col, marker="x", alpha=0.6))
                 continue
             if status not in LABELLED and par is None:
-                # izleniyor / kısa ping: sade gri nokta, etiket yok (istenirse göster)
                 self.overlay += ax.plot(pts[:, 1], pts[:, 0] - tnow, ".", ms=2, color="#bbbbbb", alpha=0.7)
-                if not show_pings or status != "KISA":
+                if not show_pings or status != "SHORT":
                     continue
                 lbl = f"#{tid} ping" + (f" ({best['name'][:16]}?)" if best is not None else "")
                 self.overlay.append(ax.text(pts[-1, 1], pts[-1, 0] - tnow, " " + lbl, color="#bbbbbb",
@@ -2076,21 +2057,21 @@ class App:
                 continue
             self.overlay += ax.plot(pts[:, 1], pts[:, 0] - tnow, ".", ms=3, color=col)
             if best is not None:
-                lbl = f"#{tid} {best['name'][:20]}" + ("?" if status == "OLASI" else "")
+                lbl = f"#{tid} {best['name'][:20]}" + ("?" if status == "POSSIBLE" else "")
             elif par is not None:
                 lbl = f"#{tid} ∥#{par[0]} {par[1]:+.0f}Hz"
             else:
                 lbl = f"#{tid} {status}"
             self.overlay.append(ax.text(pts[-1, 1], pts[-1, 0] - tnow, " " + lbl, color=col,
                                         fontsize=8, fontweight="bold", va="top"))
-        ax.set_title(f"GRAVES yankıları — {utc_str(tnow)} UTC", color="w", fontsize=10)
+        ax.set_title(f"GRAVES echoes — {utc_str(tnow)} UTC", color="w", fontsize=10)
         self.canvas.draw_idle()
 
     def refresh_table(self):
         try:
             self._table()
         except Exception:
-            self.log("Tablo hatası:\n" + traceback.format_exc())
+            self.log("Table error:\n" + traceback.format_exc())
         self.root.after(1000, self.refresh_table)
 
     def _table(self):
@@ -2098,7 +2079,7 @@ class App:
         with e.lock:
             show_pings = bool(self.cfg.get("show_pings"))
             trs = [tr for tr in e.tracker.all() if tr.kind != "METEOR" and (tr.confirmed or tr.kind == "MOON")
-                   and (show_pings or tr.status not in ("KISA", "İZLENİYOR"))]
+                   and (show_pings or tr.status not in ("SHORT", "TRACKING"))]
             self.tracks_by_id = {tr.id: tr for tr in e.tracker.all()}
         trs = sorted(trs, key=lambda x: -x.t0)[:150]
         existing = set(self.tree.get_children())
@@ -2111,24 +2092,24 @@ class App:
             if b is None and tr.par is not None:
                 other = self.tracks_by_id.get(tr.par[0])
                 if other is not None and other.best() is not None:
-                    status = "PARALEL"
+                    status = "PARALLEL"
                     b = other.best()
             alts = ""
             if tr.result:
                 if tr.result.get("cands"):
                     alts = ", ".join(f"{c['name'][:16]}({c['rms']:.0f})" for c in tr.result["cands"][1:4])
                 elif tr.result.get("near"):
-                    alts = "yakın: " + ", ".join(f"{c['name'][:16]}({c['rms']:.0f})" for c in tr.result["near"][:3])
+                    alts = "nearest: " + ", ".join(f"{c['name'][:16]}({c['rms']:.0f})" for c in tr.result["near"][:3])
             if b:
                 sig = f"{b['rcs_est']:.2g}" if b["rcs_est"] is not None else f"[{b['rcs_cat']:.2g}]"
-                nm = b["name"] + ("?" if status in ("OLASI", "KISA") else "")
+                nm = b["name"] + ("?" if status in ("POSSIBLE", "SHORT") else "")
                 vals = (tr.id, utc_str(tr.t0), status, nm, b["norad"], f"{b['rms']:.1f}",
                         f"{b['alt_km']:.0f}", f"{b['speed_kms']:.2f}", f"{b['az_rx']:.0f}/{b['el_rx']:.0f}",
                         f"{b['az_tx']:.0f}/{b['el_tx']:.0f}/{b['sector'] or '-'}", f"{tr.peak:.0f}", sig, alts)
             else:
                 vals = (tr.id, utc_str(tr.t0), status, "UNKNOWN" if status == "UNKNOWN" else "",
                         "", "", "", "", "", "", f"{tr.peak:.0f}", "", alts)
-            tag = status if status in STATUS_COLORS else "İZLENİYOR"
+            tag = status if status in STATUS_COLORS else "TRACKING"
             if iid in existing:
                 self.tree.item(iid, values=vals, tags=(tag,))
             else:
@@ -2156,7 +2137,6 @@ class App:
 
 
 # --------------------------------------------------------------------------
-# Sentetik uçtan uca test (ses kartı ve internet gerekmez)
 # --------------------------------------------------------------------------
 def _synth_catalog(rng, n=4000):
     t_ref = time.time()
@@ -2176,13 +2156,13 @@ def _synth_catalog(rng, n=4000):
         names.append(f"TEST-{k:04d}")
         norads.append(90000 + k)
     cat = Catalog()
-    cat._set(names, ["PAY"] * n, ["tahmin"] * n, sats, norads, [1.0] * n)
+    cat._set(names, ["PAY"] * n, ["estimate"] * n, sats, norads, [1.0] * n)
     return cat, t_ref
 
 
 def _synth_audio(rng, fs, dur, t0, tg, fdj, dial, radio_err_hz=7.0):
-    """Gerçekçi test sesi: IC-705 benzeri filtre, filtre dışı sessizlik, statik tıkırtıları,
-    kısa gürültü patlamaları, sabit kuş, GRAVES taramasıyla kesik kesik ana yankı ve paralel yankı."""
+    """Generate filtered noise, impulses, and a fixed carrier,
+    with intermittent main and parallel echoes to mimic GRAVES scanning."""
     n = int(dur * fs)
     tt = np.arange(n) / fs
     f_aud = np.interp(t0 + tt, tg, fdj) + F0_HZ + radio_err_hz - dial
@@ -2190,20 +2170,17 @@ def _synth_audio(rng, fs, dur, t0, tg, fdj, dial, radio_err_hz=7.0):
     gate = ((tt % 6.5) < 2.5).astype(float)
     gate2 = (((tt % 6.5) > 3.0) & ((tt % 6.5) < 5.0)).astype(float)
     sig = 0.006 * gate * np.sin(phase) + 0.004 * gate2 * np.sin(phase - 2 * np.pi * 45.0 * tt)
-    # filtrelenmiş gürültü: 350..2900 Hz geçirgen, dışı -25 dB
     w = rng.normal(0, 1.0, n)
     W = np.fft.rfft(w)
     f = np.fft.rfftfreq(n, 1 / fs)
     resp = np.where((f > 350) & (f < 2900), 1.0, 0.056)
-    resp *= 1.0 + 0.3 * np.sin(f / 300.0)          # dalgalı geçirgen bant
+    resp *= 1.0 + 0.3 * np.sin(f / 300.0)
     noise = np.fft.irfft(W * resp, n) * 0.05
     x = sig + noise + 0.004 * np.sin(2 * np.pi * 2700 * tt)
-    # statik tıkırtıları (geniş bantlı darbeler)
     for tc in rng.uniform(0, dur, int(dur * 2)):
         i = int(tc * fs)
         L = int(fs * rng.uniform(0.002, 0.02))
         x[i:i + L] += rng.normal(0, 0.6, len(x[i:i + L]))
-    # kısa dar bant gürültü patlamaları / meteor benzeri
     for tc in rng.uniform(5, dur - 2, 12):
         m = (tt > tc) & (tt < tc + rng.uniform(0.1, 0.5))
         x[m] += 0.03 * np.sin(2 * np.pi * rng.uniform(400, 2800) * tt[m])
@@ -2234,9 +2211,9 @@ def _evaluate(eng, target_norad, label):
     for tr in trs:
         b = tr.best()
         hit = b is not None and b["norad"] == target_norad
-        if tr.status == "EŞLEŞTİ" and hit:
+        if tr.status == "MATCHED" and hit:
             ok_found = True
-        if tr.status in ("EŞLEŞTİ", "BELİRSİZ", "OLASI", "UNKNOWN") and not hit:
+        if tr.status in ("MATCHED", "AMBIGUOUS", "POSSIBLE", "UNKNOWN") and not hit:
             false_lab.append(tr)
     print(f"\n===== {label} =====")
     for tr in trs:
@@ -2244,19 +2221,19 @@ def _evaluate(eng, target_norad, label):
             print(describe_track(tr, by_id).split("\n")[0])
             b = tr.best()
             if b:
-                print(f"   -> {b['name']} [{b['norad']}] RMS {b['rms']:.1f} Hz ofset {b['offset']:+.1f}")
-    n_short = sum(1 for tr in trs if tr.status == "KISA")
+                print(f"   -> {b['name']} [{b['norad']}] RMS {b['rms']:.1f} Hz offset {b['offset']:+.1f}")
+    n_short = sum(1 for tr in trs if tr.status == "SHORT")
     par_ok = any(tr.par and abs(abs(tr.par[1]) - 45.0) < 4.0 for tr in trs)
-    print(f"Onaylı iz: {len(trs)}  KISA(etiketsiz): {n_short}  meteor: {eng.tracker.meteors}  "
-          f"statik kare: {eng.impulses}  sahte etiketli iz: {len(false_lab)}")
+    print(f"Confirmed tracks: {len(trs)}  SHORT (unlabeled): {n_short}  meteor: {eng.tracker.meteors}  "
+          f"impulse frames: {eng.impulses}  false labels: {len(false_lab)}")
     for tr in false_lab:
-        print("   SAHTE:", describe_track(tr, by_id).split("\n")[0])
+        print("   FALSE LABEL:", describe_track(tr, by_id).split("\n")[0])
     return ok_found, par_ok, len(false_lab)
 
 
 def selftest(locator="KM69", seed=7):
     rng = np.random.default_rng(seed)
-    print("Sentetik katalog oluşturuluyor…")
+    print("Generating synthetic catalog…")
     cat, t_ref = _synth_catalog(rng)
     lat, lon = locator_to_latlon(locator)
     geo = Geometry(lat, lon, 0.9)
@@ -2266,14 +2243,12 @@ def selftest(locator="KM69", seed=7):
     dur = 140.0
     tgt = _find_target(cat, geo, t_ref, dur)
     if tgt is None:
-        print("6 saat içinde uygun geçiş bulunamadı, farklı seed deneyin")
+        print("No suitable pass within six hours. Try another seed.")
         return 1
     j, t0, tg, fdj = tgt
-    print(f"Hedef: {cat.names[j]} @ {utc_str(t0)} UTC, Doppler {fdj[0]:+.0f} → {fdj[-1]:+.0f} Hz")
+    print(f"Target: {cat.names[j]} @ {utc_str(t0)} UTC, Doppler {fdj[0]:+.0f} → {fdj[-1]:+.0f} Hz")
     fs = 48000
     x = _synth_audio(rng, fs, dur, t0, tg, fdj, dial)
-
-    # --- 1) doğrudan işleme ---
     eng = Engine(log=lambda m: None)
     eng.catalog = cat
     eng.matcher = Matcher(cat, None)
@@ -2283,9 +2258,9 @@ def selftest(locator="KM69", seed=7):
     for i in range(0, len(x), blk):
         eng.process_block(x[i:i + blk], t0 + i / fs)
     eng.tracker.update(t0 + dur + TRACK_GAP_S + 1, [], cfg["snr_thr_db"])
-    print(f"DSP süresi: {time.time() - ts:.1f} s")
+    print(f"DSP time: {time.time() - ts:.1f} s")
     eng._run_matches(force_all=True)
-    ok1, par1, false1 = _evaluate(eng, int(cat.norad[j]), "Doğrudan işleme")
+    ok1, par1, false1 = _evaluate(eng, int(cat.norad[j]), "Direct processing")
 
     # --- 2) WAV kaydet + oynat ---
     import tempfile
@@ -2301,7 +2276,7 @@ def selftest(locator="KM69", seed=7):
         eng2.catalog = cat
         eng2.matcher = Matcher(cat, None)
         cfg2 = dict(cfg)
-        cfg2["dial_mhz"] = 143.0   # yanlış değer: .json'daki doğru değer kullanılmalı
+        cfg2["dial_mhz"] = 143.0
         cfg2["show_pred"] = False
         eng2.start_replay(cfg2, rec.path, "max")
         t_end = time.time() + 120
@@ -2313,19 +2288,19 @@ def selftest(locator="KM69", seed=7):
             except queue.Empty:
                 pass
         eng2.stop()
-        ok2, par2, false2 = _evaluate(eng2, int(cat.norad[j]), "WAV kaydet → oynat")
+        ok2, par2, false2 = _evaluate(eng2, int(cat.norad[j]), "WAV recording and playback")
     finally:
         LOG_DIR = old
 
     good = ok1 and ok2 and false1 == 0 and false2 == 0
-    print("\nSONUÇ:", "BAŞARILI" if good else "BAŞARISIZ",
-          f"| hedef: {ok1}/{ok2}  paralel iz: {par1}/{par2}  sahte etiket: {false1}/{false2}")
+    print("\nRESULT:", "PASS" if good else "FAIL",
+          f"| target: {ok1}/{ok2}  parallel track: {par1}/{par2}  false labels: {false1}/{false2}")
     return 0 if good else 2
 
 
 def main():
     ap = argparse.ArgumentParser(description=APP_TITLE)
-    ap.add_argument("--selftest", action="store_true", help="Sentetik uçtan uca test")
+    ap.add_argument("--selftest", action="store_true", help="Synthetic end-to-end test")
     ap.add_argument("--locator", default="KM69")
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
