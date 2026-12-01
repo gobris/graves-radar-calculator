@@ -14,6 +14,8 @@ Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the c
 
 ## Receiver setup
 
+Synchronize the computer clock before receiving. Accurate UTC timestamps matter for Doppler matching.
+
 - Select USB and enter the receiver's dial frequency in the application. At **143.049 MHz USB**, the nominal GRAVES carrier corresponds to **1000 Hz** audio at zero Doppler.
 - Use a wide SSB filter. On the IC-705, FIL1 at about 3.6 kHz is one example. Turn noise blanking and noise reduction off and use slow AGC or disable it.
 - Choose the receiver's audio input. On Windows, MME or WASAPI at 48000 Hz is a starting point.
