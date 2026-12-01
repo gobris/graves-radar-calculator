@@ -1,64 +1,61 @@
-# GRAVES Uydu Yankı Tanımlayıcı
+# GRAVES Satellite Echo Identifier
 
-GRAVES’in 143.050 MHz taşıyıcısı çevresindeki yankıları SSB modunda dinleyip sesi bilgisayara verebilen herhangi bir VHF alıcıyla çalışır. Alıcının dahili USB ses aygıtı veya bilgisayarın ses kartına bağlanan analog ses çıkışı kullanılabilir.
+This desktop application listens to audio from a VHF receiver tuned near the GRAVES radar at 143.050 MHz. It extracts Doppler tracks from the live waterfall and compares them with bistatic Doppler curves computed from a TLE catalog. Each curve models the changing length of the radar-to-object and object-to-receiver paths.
 
-Yankıların algılanması, ses girişinde yeterli sinyal/gürültü oranı elde edilmesine bağlıdır. Antenin kazancı ve yönü, istasyonun GRAVES’e uzaklığı ve uydu geçişinin geometrisi alımı etkiler. Uygun bir LNA, özellikle besleme hattı kaybının yüksek olduğu kurulumlarda zayıf yankıların alınmasına yardımcı olabilir.
+Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the computer will work. Use the receiver's USB audio interface or connect its analog output to a sound card. Echo visibility depends on received SNR, antenna gain and direction, station distance, and pass geometry. A suitable LNA can help when feed line loss is significant.
 
-Program, alınan yankıların şelalede Doppler izlerini çıkarır
-ve her izi TLE kataloğundaki bütün cisimlerin tahmini **bistatik** Doppler eğrisiyle karşılaştırır.
-Uyan cisimleri aday olarak listeler, uymayanları **UNKNOWN** olarak gösterir.
+## Setup on Windows
 
-## Kurulum (Windows)
-1. python.org'dan Python 3.10+ kurun ("Add to PATH" ve tcl/tk seçili olsun).
-2. Klasörde `baslat.bat`'a çift tıklayın. Paketleri kurar ve programı açar.
-3. Saat senkronu önemli: Windows saatinin NTP ile doğru olduğundan emin olun (~0.1 s yeterli).
+1. Install Python 3.10 or later with Tcl/Tk and enable **Add Python to PATH**.
+2. Double-click `baslat.bat` to install the dependencies and launch the application.
+3. Synchronize the computer clock. Accurate UTC timestamps matter for Doppler matching.
 
-## Alıcı ve ses girişi ayarı
-- Mod **USB**, örnek: telsiz **143.049 MHz** → 1000 Hz ses = 0 Hz Doppler (nominal 143.050 MHz taşıyıcıya göre). Programda alıcı frekansını **143.049 MHz** olarak girin.
-- Filtreyi en geniş SSB değerine açın (IC-705 örneği: FIL1, ~3.6 kHz). AGC kapalı/yavaş, NB/NR kapalı.
-- Ses kartı listesinde alıcının bağlı olduğu girişi seçin. IC-705 için bu giriş genellikle "USB Audio CODEC" olarak görünür. Windows’ta MME veya WASAPI ile 48000 Hz deneyebilirsiniz.
+## Receiver setup
 
-## Parametreler
-| Alan | Anlamı |
+- Select USB and enter the receiver's dial frequency in the application. At **143.049 MHz USB**, the nominal GRAVES carrier corresponds to **1000 Hz** audio at zero Doppler.
+- Use a wide SSB filter. On the IC-705, FIL1 at about 3.6 kHz is one example. Turn noise blanking and noise reduction off and use slow AGC or disable it.
+- Choose the receiver's audio input. On Windows, MME or WASAPI at 48000 Hz is a starting point.
+
+## Detection and matching
+
+The app estimates a noise floor separately for each frequency bin. It spends roughly five seconds learning the initial floor, masks persistent carriers and regions outside the passband, and skips frames with broadband impulses. It groups the remaining detections into tracks.
+
+The **Show predicted Doppler curves** option and **Prediction overlay count** control the waterfall overlay. The matcher uses its own catalog candidates and geometry filters. A track can match an object whose prediction is absent from the overlay.
+
+| Status | Meaning |
 |---|---|
-| 10 MHz'de ölçülen hata (Hz) | Telsiz 10.000000 MHz gösterirken gerçek frekansı 10 MHz + X ise **X**. 143 MHz'ye ×14.305 ölçeklenir. İşaret ters gelirse Ay çizgisi ya da ISS ile kontrol edin. Kalan küçük hatayı eşleştirici zaten "ofset" olarak çözer (±Maks. ofset). |
-| Anten az/el/hüzme/ön-arka | Adayları sıralamada kullanılır. Eksen dışındaki cisimler elenmez, yalnızca puanları düşer. |
-| Maks. TLE zaman kayması | Eski TLE'lerde cisim yörüngede birkaç saniye önde/geride olabilir. Bu kadar kaydırarak dener. |
-| GRAVES taşıyıcı ofsetleri | Varsayılan `0`. Program aynı cismin sabit Δf ile paralel izini bulursa detayda gösterir. O Δf'yi buraya ekleyin (örn. `0, -45`). |
-| Rotor COM | K3NG/GS-232 rotordan azimutu otomatik okur ("C" komutu). Boş bırakılabilir. |
-| Space-Track | Ücretsiz hesapla tam katalog (roket gövdeleri, enkaz). UNKNOWN sayısını ciddi azaltır. Şifre kaydedilmez. |
+| MATCHED | A long track has a clear leading candidate. |
+| AMBIGUOUS | Multiple candidates fit a long track without a clear winner. |
+| UNKNOWN | The matcher found no acceptable candidate. |
+| POSSIBLE | A short ping has one strong candidate. |
+| SHORT | A short ping has no confident identification. Enable short pings to show them in the results table. |
+| PARALLEL | A track follows another track with a nearly constant frequency separation. |
+| FRAGMENT | A short track is linked to a match from the same pass. |
+| MOON / METEOR | A lunar echo or meteor-like burst. |
 
-## Durumlar
-- **EŞLEŞTİ**: uzun iz (≥8 s), tek ve açık bir aday var.
-- **BELİRSİZ**: uzun iz, birden çok aday eşik içinde.
-- **UNKNOWN**: uzun iz ama katalogda uyan cisim yok. Detayda en yakın (ama uymayan) cisimler gösterilir.
-- **OLASI**: kısa ping, eşik içinde tek ve çok iyi uyan aday var (isim "?" ile gösterilir).
-- **KISA**: kısa ping, kesin atama yapılamıyor. Şelalede etiketsiz gri nokta olarak görünür; tabloda varsayılan olarak gizlidir.
-- **PARALEL**: başka bir izle aynı şekilde, sabit Δf kaymış iz.
-- **PARÇA**: aynı geçişin kısa bir parçası.
-- **AY**: Ay yansıması. **METEOR**: kısa patlama.
+## Key settings
 
-## Gürültüye karşı korumalar
-- Gürültü tabanı her frekans bini için ayrı ölçülür. Filtre kenarları ve sessiz bölgeler sahte tespit üretmez.
-- Açılıştan sonraki ilk ~5 s taban öğrenilir, bu sırada tespit yapılmaz.
-- Statik tıkırtısı (bantta çok sayıda bin aynı anda yüksek) olan kareler tespitte kullanılmaz.
-- Sabit taşıyıcılar (kuşlar) ve filtre dışı bölge maskelenir.
-- Eşleştirme yalnızca o anda GRAVES'in aydınlatabileceği bölgedeki cisimlerle yapılır ("Yalnızca GRAVES bölgesi" seçeneği).
-- **Öğrenilen ofset**: uzun ve net eşleşmelerden (≥15 s) telsizin kalan frekans hatası otomatik öğrenilir ve kaydedilir. "Öğrenilen ofseti sıfırla" ile sıfırlanır.
+| Setting | Purpose |
+|---|---|
+| Locator and station altitude | Receiver position for the bistatic calculation. |
+| Measured error at 10 MHz | Enter X if the receiver reads 10 MHz while the actual frequency is 10 MHz + X. The app scales the correction to the tuned frequency. |
+| Antenna azimuth, elevation, beamwidth and front-to-back ratio | Affect candidate ranking. |
+| Max TLE time shift | Allows a small time shift to account for orbital prediction errors. |
+| GRAVES carrier offsets | Defaults to 0 Hz. Add a measured parallel-track offset when appropriate, for example `0, -45`. |
+| Restrict matching to the GRAVES scan zone | Applies an illumination geometry filter. |
+| Rotor COM | Optionally polls azimuth from a K3NG or GS-232 compatible rotator. |
+| Space-Track | Optionally expands the catalog to include additional objects such as debris. The password is not saved. |
 
-## Kayıt ve tekrar oynatma
-"Sesi WAV olarak kaydet" seçiliyken ham ses `logs\rec_*.wav` dosyasına yazılır. Yanına başlangıç zamanını ve telsiz ayarlarını içeren bir `.json` konur.
-"WAV oynat…" ile bu kayıt sonradan aynı şekilde (istersen 2–8× hızla) yeniden analiz edilir. Böylece ayarları gerçek veride deneyebilirsin.
+The app learns the residual receiver frequency offset from several clear long matches. Use **Reset learned offset** after changing the frequency reference.
 
-## Büyüklük (σ)
-İlk net **ISS** eşleşmesinden sonra program bir kalibrasyon sabiti (K) hesaplar ve sonraki izler için kaba
-bir RCS tahmini (m²) verir. GRAVES hüzme taraması ve dönen cisimlerin parlaması nedeniyle bu değer
-±10 dB belirsizdir; bunu "küçük / orta / büyük" sınıfı olarak okuyun.
+## Recording, replay and calibration
 
-## Dosyalar
-`%APPDATA%\GravesSatID\` altında: `config.json`, `tle\` (önbellek, 12 saatte bir yenilenir),
-`logs\echoes_YYYYMMDD.csv` (her kapanan iz için bir satır).
+**Record audio to WAV** saves the raw audio alongside JSON with the start time and receiver tuning. **Play WAV** reprocesses the recording using that metadata. Keep the JSON beside the WAV for accurate matching.
 
-## Test
-`python graves_sat_id.py --selftest`: Ses kartı ve internet olmadan sentetik bir katalog ve sentetik ses ile
-uçtan uca test yapar. Test sesinde ana iz, paralel iz, IC-705 benzeri filtre, statik tıkırtıları, kısa gürültü patlamaları ve kuş vardır. WAV kaydet → oynat zinciri de test edilir.
+The app can calibrate a rough radar cross section estimate from clear ISS matches. Treat it as an order-of-magnitude estimate because beam scanning and changing object orientation affect the return.
+
+On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`.
+
+## Self-test
+
+Run `python graves_sat_id.py --selftest` to exercise detection, matching, and WAV recording and replay with synthetic data. No sound card or internet access is required for the test.
