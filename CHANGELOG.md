@@ -4,6 +4,8 @@
 
 ### Implemented
 
+- Set the default audio analysis band to 200–2000 Hz for new configurations. Existing saved audio limits are preserved.
+
 - Fit the initial window to the display and add vertical scrolling to the settings and status panel.
 - Pause waterfall rendering during native Windows move and resize operations, including queued draws.
 
