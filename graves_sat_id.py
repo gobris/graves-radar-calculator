@@ -36,7 +36,7 @@ from sgp4.api import Satrec, SatrecArray, WGS72
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-VERSION = "1.0"
+VERSION = "1.1"
 APP_TITLE = f"GRAVES Satellite Echo Identifier v{VERSION}"
 
 if os.name == "nt":
@@ -106,6 +106,9 @@ DEFAULTS = {
     "carriers": "0",
     "waterfall_s": 180.0,
     "show_pred": True,
+    "pred_beam_filter": False,
+    "pred_beam_h": 0.0,
+    "pred_beam_v": 0.0,
     "pred_n": 20,
     "spacetrack_user": "",
     "rotator_port": "",
@@ -793,6 +796,22 @@ class Matcher:
                               float(cfg.get("ant_bw", 40)), float(cfg.get("ant_fb_db", 15)))
         strength = (10 * np.log10(self.cat.rcs[idx])[:, None] + gain
                     - 20 * np.log10(rt) - 20 * np.log10(rr))
+        if cfg.get("pred_beam_filter"):
+            bw = max(1.0, float(cfg.get("ant_bw", 40)))
+            horizontal = max(1.0, float(cfg.get("pred_beam_h", 0)) or bw)
+            vertical = max(1.0, float(cfg.get("pred_beam_v", 0)) or bw)
+            az = np.radians(az_r - float(cfg.get("ant_az", 0)))
+            el = np.radians(el_r)
+            tilt = math.radians(float(cfg.get("ant_el", 0)))
+            forward = np.cos(el) * np.cos(az) * math.cos(tilt) + np.sin(el) * math.sin(tilt)
+            cross = np.cos(el) * np.sin(az)
+            up = np.sin(el) * math.cos(tilt) - np.cos(el) * np.cos(az) * math.sin(tilt)
+            angle = np.degrees(np.arctan2(np.hypot(cross, up), forward))
+            direction = np.arctan2(up, cross)
+            loss = 12.0 * ((angle * np.cos(direction) / horizontal) ** 2
+                           + (angle * np.sin(direction) / vertical) ** 2)
+            zone &= (forward > 0) & (loss <= 6.0)
+            strength = strength - gain - loss
         strength = np.where(zone, strength, -np.inf)
         smax = strength.max(axis=1)
         good = np.nonzero(np.isfinite(smax))[0]
@@ -1605,11 +1624,13 @@ FIELDS = [
     ("audio_lo", "Low audio cutoff (Hz)", float),
     ("audio_hi", "High audio cutoff (Hz)", float),
     ("waterfall_s", "Waterfall duration (s)", float),
+    ("pred_beam_h", "Overlay horizontal HPBW (°; 0 = shared)", float),
+    ("pred_beam_v", "Overlay vertical HPBW (°; 0 = shared)", float),
     ("pred_n", "Prediction overlay count", int),
     ("rotator_port", "Rotor COM (GS-232, optional)", str),
     ("rotator_baud", "Rotor baud", int),
 ]
-LIVE_KEYS = {"ant_az", "ant_el", "ant_bw", "ant_fb_db", "snr_thr_db", "rms_thr_hz", "max_offset_hz",
+LIVE_KEYS = {"pred_beam_filter", "pred_beam_h", "pred_beam_v","ant_az", "ant_el", "ant_bw", "ant_fb_db", "snr_thr_db", "rms_thr_hz", "max_offset_hz",
              "max_dt_s", "carriers", "pred_n", "locator", "rx_alt_m", "zone_only", "show_pings",
              "learned_offset", "calib_K", "replay_speed"}
 
@@ -1752,6 +1773,10 @@ class App:
         ttk.Checkbutton(left, text="Show predicted Doppler curves", variable=self.pred_var).grid(
             row=r, column=0, columnspan=2, sticky="w")
         r += 1
+        self.pred_beam_var = tk.BooleanVar(value=bool(self.cfg.get("pred_beam_filter", False)))
+        ttk.Checkbutton(left, text="Filter predictions by antenna beam (−6 dB)",
+                        variable=self.pred_beam_var).grid(row=r, column=0, columnspan=2, sticky="w")
+        r += 1
         self.zone_var = tk.BooleanVar(value=bool(self.cfg.get("zone_only", True)))
         ttk.Checkbutton(left, text="Restrict matching to the GRAVES scan zone",
                         variable=self.zone_var).grid(row=r, column=0, columnspan=2, sticky="w")
@@ -1885,9 +1910,14 @@ class App:
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         df = ttk.Notebook(bottom)
         bottom.add(df, weight=2)
-        self.detail = tk.Text(df, wrap="word", font=("Consolas", 9), width=95)
+        detail_panel = ttk.Frame(df)
+        self.detail = tk.Text(detail_panel, wrap="word", font=("Consolas", 9), width=48)
+        detail_scroll = ttk.Scrollbar(detail_panel, orient="vertical", command=self.detail.yview)
+        self.detail.configure(yscrollcommand=detail_scroll.set)
+        detail_scroll.pack(side="right", fill="y")
+        self.detail.pack(side="left", fill="both", expand=True)
         self.logtxt = tk.Text(df, wrap="word", font=("Consolas", 9))
-        df.add(self.detail, text="Details")
+        df.add(detail_panel, text="Details")
         df.add(self.logtxt, text="Log")
         self.selected_id = None
 
@@ -2054,6 +2084,9 @@ class App:
         cfg["samplerate"] = int(self.fs_var.get())
         cfg["mode"] = self.mode_var.get()
         cfg["show_pred"] = bool(self.pred_var.get())
+        cfg["pred_beam_filter"] = bool(self.pred_beam_var.get())
+        if any(not 0 <= cfg[key] <= 180 for key in ("pred_beam_h", "pred_beam_v")):
+            raise ValueError("Overlay beamwidths must be between 0 and 180 degrees")
         cfg["zone_only"] = bool(self.zone_var.get())
         cfg["show_pings"] = bool(self.pings_var.get())
         cfg["record_wav"] = bool(self.rec_var.get())
@@ -2482,8 +2515,10 @@ class App:
         with self.engine.lock:
             txt = describe_track(tr, self.tracks_by_id)
         if self.detail.get("1.0", "end-1c") != txt:
+            top = self.detail.yview()[0] if refresh_only else 0.0
             self.detail.delete("1.0", "end")
             self.detail.insert("1.0", txt)
+            self.detail.yview_moveto(top)
 
     def run(self):
         self.root.mainloop()
