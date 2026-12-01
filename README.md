@@ -1,14 +1,16 @@
 # GRAVES Satellite Echo Identifier
 
+## Download for Windows
+
+**[Download the Windows ZIP](https://github.com/gobris/graves-radar-calculator/archive/refs/heads/download.zip)**
+
+Extract the ZIP, install Python 3.10 or later with Tcl/Tk and PATH enabled, and double-click `baslat.bat`. The ZIP includes the application, launcher, and dependency list.
+
+[Browse the source code on main](https://github.com/gobris/graves-radar-calculator/tree/main)
+
 This desktop application listens to audio from a VHF receiver tuned near the GRAVES radar at 143.050 MHz. It extracts Doppler tracks from the live waterfall and compares them with bistatic Doppler curves computed from a TLE catalog. Each curve models the changing length of the radar-to-object and object-to-receiver paths.
 
 Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the computer will work. Use the receiver's USB audio interface or connect its analog output to a sound card. Echo visibility depends on received SNR, antenna gain and direction, station distance, and pass geometry. A suitable LNA can help when feed line loss is significant.
-
-## Setup on Windows
-
-1. Install Python 3.10 or later with Tcl/Tk and enable **Add Python to PATH**.
-2. Double-click `baslat.bat` to install the dependencies and launch the application.
-3. Synchronize the computer clock. Accurate UTC timestamps matter for Doppler matching.
 
 ## Receiver setup
 
