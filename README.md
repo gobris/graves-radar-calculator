@@ -1,74 +1,7 @@
-# GRAVES Satellite Echo Identifier
+# GRAVES Satellite Echo Identifier — Windows download
 
-This desktop application listens to audio from a VHF receiver tuned near the GRAVES radar at 143.050 MHz. It extracts Doppler tracks from the live waterfall and compares them with bistatic Doppler curves computed from a TLE catalog. Each curve models the changing length of the radar-to-object and object-to-receiver paths.
+1. Extract this ZIP to a folder.
+2. Install Python 3.10 or later with Tcl/Tk and Add Python to PATH enabled.
+3. Double-click `baslat.bat` to install the dependencies and open the app.
 
-Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the computer will work. Use the receiver's USB audio interface or connect its analog output to a sound card. Echo visibility depends on received SNR, antenna gain and direction, station distance, and pass geometry. A suitable LNA can help when feed line loss is significant.
-
-## Setup on Windows
-
-1. Install Python 3.10 or later with Tcl/Tk and enable **Add Python to PATH**.
-2. Double-click `baslat.bat` to install the dependencies and launch the application.
-3. Synchronize the computer clock. Accurate UTC timestamps matter for Doppler matching.
-
-## Receiver setup
-
-- Select USB and enter the receiver's dial frequency in the application. At **143.049 MHz USB**, the nominal GRAVES carrier corresponds to **1000 Hz** audio at zero Doppler.
-- Use a wide SSB filter. On the IC-705, FIL1 at about 3.6 kHz is one example. Turn noise blanking and noise reduction off and use slow AGC or disable it.
-- Choose the receiver's audio input. On Windows, MME or WASAPI at 48000 Hz is a starting point.
-
-## Detection and matching
-
-The app estimates a noise floor separately for each frequency bin. It spends roughly five seconds learning the initial floor, masks persistent carriers and regions outside the passband, and skips frames with broadband impulses. It groups the remaining detections into tracks.
-
-The **Show predicted Doppler curves** option and **Prediction overlay count** control the waterfall overlay. The matcher uses its own catalog candidates and geometry filters. A track can match an object whose prediction is absent from the overlay.
-
-| Status | Meaning |
-|---|---|
-| MATCHED | A long track has a clear leading candidate. |
-| AMBIGUOUS | Multiple candidates fit a long track without a clear winner. |
-| UNKNOWN | The matcher found no acceptable candidate. |
-| POSSIBLE | A short ping has one strong candidate. |
-| SHORT | A short ping has no confident identification. Enable short pings to show them in the results table. |
-| PARALLEL | A track follows another track with a nearly constant frequency separation. |
-| FRAGMENT | A short track is linked to a match from the same pass. |
-| MOON / METEOR | A lunar echo or meteor-like burst. |
-
-## Key settings
-
-| Setting | Purpose |
-|---|---|
-| Locator and station altitude | Receiver position for the bistatic calculation. |
-| Measured error at 10 MHz | Enter X if the receiver reads 10 MHz while the actual frequency is 10 MHz + X. The app scales the correction to the tuned frequency. |
-| Antenna azimuth, elevation, beamwidth and front-to-back ratio | Affect candidate ranking. |
-| Max TLE time shift | Allows a small time shift to account for orbital prediction errors. |
-| GRAVES carrier offsets | Defaults to 0 Hz. Add a measured parallel-track offset when appropriate, for example `0, -45`. |
-| Restrict matching to the GRAVES scan zone | Applies an illumination geometry filter. |
-| Rotor COM | Optionally polls azimuth from a K3NG or GS-232 compatible rotator. |
-| Space-Track | Optionally expands the catalog to include additional objects such as debris. Use the Space-Track button to sign in and refresh the catalog. |
-
-The app learns the residual receiver frequency offset from several clear long matches. Use **Reset learned offset** after changing the frequency reference.
-
-## Space-Track sign-in
-
-Enter your username and password, optionally enable **Remember Space-Track password**, then click the Space-Track button. Green means the latest sign-in and any required catalog download succeeded. Red means the app has no confirmed connection. Amber means a check is in progress.
-
-Remembered passwords use the operating system's credential store (Windows Credential Manager on Windows). The app tries saved credentials at startup. Clear the checkbox to remove the saved password. The password is kept out of the JSON settings and logs.
-
-## ISS pass predictions
-
-- **ISS local pass** shows when the ISS is above the receiver's geometric horizon.
-- **ISS GRAVES echo window** shows when the ISS is both above that horizon and inside the nominal GRAVES scan sector (90–270° azimuth, 15–40° elevation at the radar). It can fall in a different pass and indicates favorable geometry for an echo.
-
-Both lines show the next or current window independently, with UTC start and end, a countdown or in-progress status, and peak receiver elevation within that window. Predictions use the catalog's ISS TLE, a 48-hour search and a five-second time grid. The display follows live UTC even during WAV replay.
-
-## Recording, replay and calibration
-
-**Record audio to WAV** saves the raw audio alongside JSON with the start time and receiver tuning. **Play WAV** reprocesses the recording using that metadata. Keep the JSON beside the WAV for accurate matching.
-
-The app can calibrate a rough radar cross section estimate from clear ISS matches. Treat it as an order-of-magnitude estimate because beam scanning and changing object orientation affect the return.
-
-On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`.
-
-## Self-test
-
-Run `python graves_sat_id.py --selftest` to exercise detection, matching, and WAV recording and replay with synthetic data. No sound card or internet access is required for the test.
+[User guide and source repository](https://github.com/gobris/graves-radar-calculator#readme)
