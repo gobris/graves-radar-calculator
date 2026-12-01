@@ -5,3 +5,4 @@ sounddevice>=0.4.6
 requests>=2.28
 skyfield>=1.46
 pyserial>=3.5
+keyring>=25
