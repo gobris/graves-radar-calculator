@@ -36,13 +36,31 @@ from sgp4.api import Satrec, SatrecArray, WGS72
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-VERSION = "1.1"
+VERSION = "1.2"
 APP_TITLE = f"GRAVES Satellite Echo Identifier v{VERSION}"
 
-if os.name == "nt":
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+if IS_WIN:
     APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "GravesSatID"
 else:
-    APP_DIR = Path.home() / ".config" / "GravesSatID"
+    APP_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "GravesSatID"
+MONO_FONT = ("Consolas", 9) if IS_WIN else (("Menlo", 10) if IS_MAC else ("DejaVu Sans Mono", 9))
+# Default audio host API, so each physical input is listed once.
+DEFAULT_HOSTAPI = "MME" if IS_WIN else ("Core Audio" if IS_MAC else "ALSA")
+ALL_HOSTAPIS = "All"
+
+
+def open_folder(path):
+    """Open a folder in the platform file manager."""
+    import subprocess
+    path = str(path)
+    if IS_WIN:
+        os.startfile(path)
+    elif IS_MAC:
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 TLE_DIR = APP_DIR / "tle"
 LOG_DIR = APP_DIR / "logs"
 CONFIG_PATH = APP_DIR / "config.json"
@@ -82,6 +100,7 @@ FRAME_HOP_S = 0.25
 
 DEFAULTS = {
     "device": "",
+    "hostapi": DEFAULT_HOSTAPI,
     "samplerate": 48000,
     "dial_mhz": 143.0485,
     "mode": "USB",
@@ -1568,7 +1587,7 @@ def describe_track(tr, tracks_by_id=None):
 
     def fmt(i, c):
         rcs_e = f"σ_estimate ≈ {c['rcs_est']:.2g} m²" if c["rcs_est"] is not None else \
-            f"σ-indeks {c['sigma_index_db']:.1f} dB (ISS calibration unavailable)"
+            f"σ index {c['sigma_index_db']:.1f} dB (ISS calibration unavailable)"
         return [f" {i}) {c['name']} [{c['norad']}] {c['type'] or ''}   RMS {c['rms']:.1f} Hz   Δt {c['dt']:+.2f} s   "
                 f"offset {c['offset']:+.1f} Hz   carrier {c['carrier']:+.0f} Hz   inliers {100 * c['inlier']:.0f}%",
                 f"    Altitude {c['alt_km']:.0f} km   speed {c['speed_kms']:.2f} km/s   "
@@ -1627,7 +1646,7 @@ FIELDS = [
     ("pred_beam_h", "Overlay horizontal HPBW (°; 0 = shared)", float),
     ("pred_beam_v", "Overlay vertical HPBW (°; 0 = shared)", float),
     ("pred_n", "Prediction overlay count", int),
-    ("rotator_port", "Rotor COM (GS-232, optional)", str),
+    ("rotator_port", "Rotor port (COM3 or /dev/ttyUSB0, optional)", str),
     ("rotator_baud", "Rotor baud", int),
 ]
 LIVE_KEYS = {"pred_beam_filter", "pred_beam_h", "pred_beam_v","ant_az", "ant_el", "ant_bw", "ant_fb_db", "snr_thr_db", "rms_thr_hz", "max_offset_hz",
@@ -1751,6 +1770,12 @@ class App:
         self.dev_cb = ttk.Combobox(left, textvariable=self.dev_var, width=27, state="readonly")
         self.dev_cb.grid(row=r, column=1, sticky="we")
         ttk.Button(left, text="↻", width=3, command=self.refresh_devices).grid(row=r, column=2)
+        r += 1
+        ttk.Label(left, text="Audio host API").grid(row=r, column=0, sticky="w")
+        self.api_var = tk.StringVar(value=self.cfg.get("hostapi", DEFAULT_HOSTAPI))
+        self.api_cb = ttk.Combobox(left, textvariable=self.api_var, width=18, state="readonly")
+        self.api_cb.grid(row=r, column=1, sticky="w")
+        self.api_cb.bind("<<ComboboxSelected>>", lambda _: self.refresh_devices())
         r += 1
         ttk.Label(left, text="Sample rate (Hz)").grid(row=r, column=0, sticky="w")
         self.fs_var = tk.StringVar(value=str(self.cfg["samplerate"]))
@@ -1911,12 +1936,12 @@ class App:
         df = ttk.Notebook(bottom)
         bottom.add(df, weight=2)
         detail_panel = ttk.Frame(df)
-        self.detail = tk.Text(detail_panel, wrap="word", font=("Consolas", 9), width=48)
+        self.detail = tk.Text(detail_panel, wrap="word", font=MONO_FONT, width=48)
         detail_scroll = ttk.Scrollbar(detail_panel, orient="vertical", command=self.detail.yview)
         self.detail.configure(yscrollcommand=detail_scroll.set)
         detail_scroll.pack(side="right", fill="y")
         self.detail.pack(side="left", fill="both", expand=True)
-        self.logtxt = tk.Text(df, wrap="word", font=("Consolas", 9))
+        self.logtxt = tk.Text(df, wrap="word", font=MONO_FONT)
         df.add(detail_panel, text="Details")
         df.add(self.logtxt, text="Log")
         self.selected_id = None
@@ -2051,15 +2076,25 @@ class App:
             self.info_var.set(info)
 
     def refresh_devices(self):
+        """List audio inputs. With a host API selected, only that API's inputs are shown, so on
+        Windows the MME, DirectSound, WASAPI and WDM-KS copies of one device appear once."""
         try:
             import sounddevice as sd
             devs = sd.query_devices()
-            apis = sd.query_hostapis()
-            self.dev_list = [(i, f"{i}: {d['name']} [{apis[d['hostapi']]['name']}]")
-                             for i, d in enumerate(devs) if d["max_input_channels"] > 0]
+            apis = [a["name"] for a in sd.query_hostapis()]
+            used = sorted({apis[d["hostapi"]] for d in devs if d["max_input_channels"] > 0})
+            self.api_cb["values"] = [ALL_HOSTAPIS] + used
+            want_api = self.api_var.get() or DEFAULT_HOSTAPI
+            if want_api != ALL_HOSTAPIS and want_api not in used:
+                want_api = DEFAULT_HOSTAPI if DEFAULT_HOSTAPI in used else ALL_HOSTAPIS
+                self.api_var.set(want_api)
+            self.dev_list = [(i, f"{i}: {d['name']} [{apis[d['hostapi']]}]")
+                             for i, d in enumerate(devs) if d["max_input_channels"] > 0
+                             and (want_api == ALL_HOSTAPIS or apis[d["hostapi"]] == want_api)]
         except Exception as e:
             self.dev_list = []
-            self.log(f"Could not list audio inputs: {e}")
+            hint = "" if IS_WIN else " (on Linux, install PortAudio: sudo apt install libportaudio2)"
+            self.log(f"Could not list audio inputs: {e}{hint}")
         self.dev_cb["values"] = [x[1] for x in self.dev_list]
         want = self.cfg.get("device", "")
         for i, lbl in self.dev_list:
@@ -2092,6 +2127,7 @@ class App:
         cfg["record_wav"] = bool(self.rec_var.get())
         cfg["replay_speed"] = self.speed_var.get()
         cfg["device"] = self.dev_var.get()
+        cfg["hostapi"] = self.api_var.get()
         cfg["spacetrack_user"] = self.st_user.get().strip()
         cfg["spacetrack_save"] = self.st_save.get()
         if cfg["audio_hi"] <= cfg["audio_lo"] + 200:
@@ -2137,8 +2173,10 @@ class App:
         try:
             self.engine.start(self.cfg, idx)
         except Exception as e:
-            messagebox.showerror("Could not start", f"{e}\n\nTry the receiver's audio input under MME or WASAPI "
-                                                  f"at 48000 Hz.")
+            tip = ("Try the receiver's audio input under MME or WASAPI at 48000 Hz." if IS_WIN else
+                   "Try the receiver's input under ALSA (for example 'USB Audio CODEC') at 48000 Hz, "
+                   "and check that your user is in the 'audio' group.")
+            messagebox.showerror("Could not start", f"{e}\n\n{tip}")
             return
         self.im = None
         self.btn_start.configure(state="disabled")
@@ -2212,10 +2250,10 @@ class App:
 
     def open_logs(self):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        if os.name == "nt":
-            os.startfile(str(LOG_DIR))
-        else:
-            self.log(f"Log folder: {LOG_DIR}")
+        try:
+            open_folder(LOG_DIR)
+        except Exception as e:
+            self.log(f"Log folder: {LOG_DIR} ({e})")
 
     def spacetrack_edited(self, *_):
         self.st_edit += 1

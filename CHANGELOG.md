@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2 — 2026-12-01
+
+- Added Linux support: `run.sh` launcher with a local virtual environment, platform file manager for **Open log folder**, a platform monospace font, `~/.config/GravesSatID/` (honouring `XDG_CONFIG_HOME`) for data, and Linux-specific audio and rotator hints.
+- Added an **Audio host API** selector. The input list defaults to MME on Windows, ALSA on Linux and Core Audio on macOS, so each device appears once. **All** lists every interface. The choice is stored as the new `hostapi` configuration key.
+- Translated the remaining `σ-indeks` label in track details.
+- Added `.gitignore` for virtual environments, caches and WAV recordings.
+
 ## 1.1 — 2026-12-01
 
 - Added an optional −6 dB antenna beam filter for predicted curves and labels, with separate horizontal and vertical overlay beamwidths.

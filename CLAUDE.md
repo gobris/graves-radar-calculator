@@ -9,4 +9,4 @@ The app extracts Doppler tracks from VHF receiver audio and identifies candidate
 - Keep caches bounded and invalidate them when their inputs change. Never commit Space-Track passwords, credentials, or private recordings.
 - Run the synthetic self-test with `python graves_sat_id.py --selftest` when changing DSP, matching or replay, and record meaningful changes in `CHANGELOG.md`.
 
-Use Python 3.10 or later. Run `python graves_sat_id.py` to start the UI or `baslat.bat` on Windows. See the README for receiver setup.
+Use Python 3.10 or later. Run `python graves_sat_id.py` to start the UI, `baslat.bat` on Windows or `./run.sh` on Linux. Keep both platforms working: use the platform helpers (`IS_WIN`, `open_folder`, `MONO_FONT`) instead of Windows-only calls. See the README for receiver setup.

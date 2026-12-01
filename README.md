@@ -8,6 +8,19 @@ Extract the ZIP, install Python 3.10 or later with Tcl/Tk and PATH enabled, and 
 
 [Browse the source code on main](https://github.com/gobris/graves-radar-calculator/tree/main)
 
+## Run on Linux
+
+Install Tk, venv support and PortAudio, then start the launcher from the source directory:
+
+```bash
+sudo apt install python3-tk python3-venv libportaudio2   # Debian/Ubuntu
+git clone https://github.com/gobris/graves-radar-calculator.git
+cd graves-radar-calculator
+./run.sh
+```
+
+`run.sh` creates a virtual environment in `.venv` on the first run, installs the dependencies and starts the app. On Fedora use `python3-tkinter portaudio`, on Arch `tk portaudio`. Your user needs access to the sound device, usually through the `audio` group. Rotator ports are typically `/dev/ttyUSB0` or `/dev/ttyACM0` and need membership in the `dialout` group. Settings, TLE cache, recordings and results are stored under `~/.config/GravesSatID/`.
+
 This desktop application listens to audio from a VHF receiver tuned near the GRAVES radar at 143.050 MHz. It extracts Doppler tracks from the live waterfall and compares them with bistatic Doppler curves computed from a TLE catalog. Each curve models the changing length of the radar-to-object and object-to-receiver paths.
 
 Any VHF receiver that can receive SSB around 143.050 MHz and send audio to the computer will work. Use the receiver's USB audio interface or connect its analog output to a sound card. Echo visibility depends on received SNR, antenna gain and direction, station distance, and pass geometry. A suitable LNA can help when feed line loss is significant.
@@ -19,7 +32,7 @@ Synchronize the computer clock before receiving. Accurate UTC timestamps matter 
 - Select USB and enter the receiver's dial frequency in the application. At **143.049 MHz USB**, the nominal GRAVES carrier corresponds to **1000 Hz** audio at zero Doppler.
 - The default software analysis band is **200–2000 Hz**. At 143.049 MHz USB this covers nominal Doppler offsets from **−800 to +1000 Hz**. Widen the software band and receiver passband when you want to capture echoes outside that range.
 - Use a wide SSB filter. On the IC-705, FIL1 at about 3.6 kHz is one example. Turn noise blanking and noise reduction off and use slow AGC or disable it.
-- Choose the receiver's audio input. On Windows, MME or WASAPI at 48000 Hz is a starting point.
+- Choose the receiver's audio input. **Audio host API** limits the list to one driver interface so each input appears once. On Windows, MME or WASAPI at 48000 Hz is a starting point. On Linux, use ALSA (for example `USB Audio CODEC`) or PulseAudio/PipeWire. Select **All** to list every interface.
 
 ## Detection and matching
 
@@ -72,7 +85,7 @@ Both lines show the next or current window independently, with UTC start and end
 
 The app can calibrate a rough radar cross section estimate from clear ISS matches. Treat it as an order-of-magnitude estimate because beam scanning and changing object orientation affect the return.
 
-On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`.
+On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`. On Linux the same files are stored under `~/.config/GravesSatID/` (or `$XDG_CONFIG_HOME/GravesSatID/`).
 
 ## Self-test
 
