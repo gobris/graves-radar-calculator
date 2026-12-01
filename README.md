@@ -44,9 +44,15 @@ The **Show predicted Doppler curves** option and **Prediction overlay count** co
 | GRAVES carrier offsets | Defaults to 0 Hz. Add a measured parallel-track offset when appropriate, for example `0, -45`. |
 | Restrict matching to the GRAVES scan zone | Applies an illumination geometry filter. |
 | Rotor COM | Optionally polls azimuth from a K3NG or GS-232 compatible rotator. |
-| Space-Track | Optionally expands the catalog to include additional objects such as debris. The password is not saved. |
+| Space-Track | Optionally expands the catalog to include additional objects such as debris. Use the Space-Track button to sign in and refresh the catalog. |
 
 The app learns the residual receiver frequency offset from several clear long matches. Use **Reset learned offset** after changing the frequency reference.
+
+## Space-Track sign-in
+
+Enter your username and password, optionally enable **Remember Space-Track password**, then click the Space-Track button. Green means the latest sign-in and any required catalog download succeeded. Red means the app has no confirmed connection. Amber means a check is in progress.
+
+Remembered passwords use the operating system's credential store (Windows Credential Manager on Windows). The app tries saved credentials at startup. Clear the checkbox to remove the saved password. The password is kept out of the JSON settings and logs.
 
 ## Recording, replay and calibration
 
