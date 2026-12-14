@@ -52,7 +52,8 @@ The **Show predicted Doppler curves** option and **Prediction overlay count** co
 | SHORT | A short ping has no confident identification. Enable short pings to show them in the results table. |
 | PARALLEL | A track follows another track with a nearly constant frequency separation. |
 | FRAGMENT | A short track is linked to a match from the same pass. |
-| MOON / METEOR | A lunar echo or meteor-like burst. |
+| MOON / METEOR | A lunar echo, or a short burst with a nearly constant Doppler that may be a meteor. |
+| PING | A short echo whose Doppler sweeps like a satellite but is too brief to confirm a track. |
 
 ## Key settings
 
@@ -93,3 +94,7 @@ On Windows, configuration, cached TLE data, WAV recordings and CSV results are s
 ## Self-test
 
 Run `python graves_sat_id.py --selftest` to exercise detection, matching, and WAV recording and replay with synthetic data. No sound card or internet access is required for the test.
+
+## Meteor echoes and station geometry
+
+Meteors burn up at roughly 85–110 km, much lower than satellites. A meteor echo needs a point at that height that is above the horizon for both GRAVES and the receiver, and ideally inside the GRAVES beam at 15–40° elevation. The status panel shows the best common elevation at 100 km for your station. In central and western Europe it is tens of degrees, so meteor counts are meaningful. From farther away, for example central Türkiye about 2300 km from GRAVES, the common view is only at the horizon, far below the GRAVES beam, and the app warns that GRAVES meteor echoes are unlikely. Short echoes there are usually satellite pings near the zero-Doppler crossing, which the app counts separately as **PING**.

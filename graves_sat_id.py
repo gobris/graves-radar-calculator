@@ -36,7 +36,7 @@ from sgp4.api import Satrec, SatrecArray, WGS72
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-VERSION = "1.2"
+VERSION = "1.3"
 APP_TITLE = f"GRAVES Satellite Echo Identifier v{VERSION}"
 
 IS_WIN = sys.platform == "win32"
@@ -77,6 +77,10 @@ R_EARTH = 6378.137                       # km
 GRAVES_LAT, GRAVES_LON, GRAVES_H_KM = 47.3480, 5.5151, 0.20   # Broye-les-Pesmes (JN27si)
 GRAVES_AZ = (90.0, 270.0)
 GRAVES_EL = (15.0, 40.0)
+METEOR_HEIGHT_KM = 100.0
+# Below this common elevation at meteor height, a station can only see meteors at grazing angles
+# far under the GRAVES beam, so meteor echoes are rare.
+METEOR_MIN_COMMON_EL_DEG = 3.0
 
 CELESTRAK_GROUPS = [
     "active", "stations", "visual", "analyst", "last-30-days",
@@ -339,6 +343,22 @@ def format_iss_window(window, now):
     countdown = ("in " + str(int(math.ceil((start - now) / 60))) + " min"
                  if start > now else "in progress")
     return f"{utc_str(start, utc)} – {utc_str(end, utc)} UTC ({countdown}, peak {peak:.0f}°)"
+
+
+def meteor_common_view(geo, height_km=METEOR_HEIGHT_KM, n=721):
+    """Best common elevation (deg) of a point at meteor height seen from both GRAVES and the
+    receiver, searched along the great circle between them. Negative means no common view."""
+    a = geo.tx / np.linalg.norm(geo.tx)
+    b = geo.rx / np.linalg.norm(geo.rx)
+    om = math.acos(float(np.clip(a @ b, -1, 1)))
+    f = np.linspace(0.0, 1.0, n)[:, None]
+    u = (np.sin((1 - f) * om) * a + np.sin(f * om) * b) / math.sin(om)
+    p = u * (R_EARTH + height_km)
+    _, el_t, _ = az_el(p, geo.tx, geo.Mtx)
+    _, el_r, _ = az_el(p, geo.rx, geo.Mrx)
+    m = np.minimum(el_t, el_r)
+    i = int(np.argmax(m))
+    return float(m[i]), float(el_t[i])
 
 
 def graves_sector(az):
@@ -966,6 +986,12 @@ def find_peaks(snr, thr, mask, maxn=8):
 
 RUN_MAX_GAP_S = 0.6
 RUN_MIN_LEN = 3
+# Until a track has a measured slope, its next point may lie anywhere a LEO bistatic Doppler
+# rate allows. Short GRAVES pings near the zero-Doppler crossing commonly sweep 20-50 Hz/s.
+UNKNOWN_SLOPE_HZ_S = 60.0
+KNOWN_SLOPE_UNC_HZ_S = 3.0
+# A short unconfirmed echo sweeping faster than this is a satellite ping, not a meteor.
+METEOR_MAX_SLOPE_HZ_S = 8.0
 
 
 class Track:
@@ -986,6 +1012,7 @@ class Track:
         self.finalized = False
         self.par = None
         self.min_peak = 0.0
+        self.slope_known = False
 
     @property
     def n(self):
@@ -1038,6 +1065,14 @@ class Track:
         if len(rec) >= 3 and rec[-1][0] - rec[0][0] > 0.5:
             a = np.array(rec)
             self.slope = float(np.polyfit(a[:, 0] - t, a[:, 1], 1)[0])
+            self.slope_known = True
+
+    def raw_slope(self):
+        """Doppler rate (Hz/s) over all raw detections, or None when too short to measure."""
+        if len(self.raw) < 3 or self.raw_span < 0.4:
+            return None
+        a = np.array(self.raw)
+        return float(np.polyfit(a[:, 0] - a[0, 0], a[:, 1], 1)[0])
 
     def best(self):
         if self.result and self.result.get("cands"):
@@ -1051,6 +1086,7 @@ class Tracker:
         self.active = []
         self.recent = []
         self.meteors = 0
+        self.pings = 0
 
     def update(self, t, peaks, thr):
         pairs = []
@@ -1058,7 +1094,8 @@ class Tracker:
             rt, rf, _ = tr.ref_point()
             gap = t - rt
             pred = rf + tr.slope * gap
-            gate = min(10.0 + 3.0 * gap, 60.0)
+            rate_unc = KNOWN_SLOPE_UNC_HZ_S if tr.slope_known else UNKNOWN_SLOPE_HZ_S
+            gate = min(10.0 + rate_unc * gap, 60.0)
             for pi, (f, s) in enumerate(peaks):
                 d = abs(f - pred)
                 if d <= gate:
@@ -1085,8 +1122,14 @@ class Tracker:
                 self.active.remove(tr)
                 if not tr.confirmed:
                     if tr.raw_span < 1.5 and tr.peak >= thr + 3.0 and len(tr.raw) >= 2:
-                        tr.kind, tr.status, tr.finalized = "METEOR", "METEOR", True
-                        self.meteors += 1
+                        sl = tr.raw_slope()
+                        if sl is not None and abs(sl) > METEOR_MAX_SLOPE_HZ_S:
+                            # chirped short echo: a satellite ping too brief to confirm
+                            tr.kind, tr.status, tr.finalized = "PING", "PING", True
+                            self.pings += 1
+                        else:
+                            tr.kind, tr.status, tr.finalized = "METEOR", "METEOR", True
+                            self.meteors += 1
                         self.recent.append(tr)
                     continue
                 self.recent.append(tr)
@@ -1184,6 +1227,7 @@ class Engine:
         self.audio_q = queue.Queue(maxsize=400)
         self.overflows = 0
         self.impulses = 0
+        self.meteor_view = None
         self.recorder = None
         self.replaying = False
         self._off_hist = []
@@ -1198,6 +1242,7 @@ class Engine:
                 lat, lon = locator_to_latlon(cfg["locator"])
                 self.geo = Geometry(lat, lon, float(cfg.get("rx_alt_m", 0)) / 1000.0)
                 self.matcher.reset(self.geo)
+                self.meteor_view = meteor_common_view(self.geo)
 
     def dial_true_hz(self, cfg=None):
         c = cfg or self.cfg
@@ -1622,7 +1667,7 @@ def describe_track(tr, tracks_by_id=None):
 # Interface (Tkinter + Matplotlib)
 # --------------------------------------------------------------------------
 STATUS_COLORS = {"MATCHED": "#3ddc84", "AMBIGUOUS": "#ffb300", "UNKNOWN": "#ff4d4d",
-                 "TRACKING": "#ffffff", "MOON": "#ffff66", "METEOR": "#66e0ff", "PARALLEL": "#d58cff",
+                 "TRACKING": "#ffffff", "MOON": "#ffff66", "METEOR": "#66e0ff", "PING": "#ffb74d", "PARALLEL": "#d58cff",
                  "FRAGMENT": "#9fd3a0", "POSSIBLE": "#c6e377", "SHORT": "#9e9e9e"}
 LABELLED = {"MATCHED", "AMBIGUOUS", "UNKNOWN", "POSSIBLE", "PARALLEL", "FRAGMENT", "MOON"}
 
@@ -2065,7 +2110,17 @@ class App:
             if e.spec is not None and not e.spec.ready:
                 s.append("Learning the noise floor…")
             s.append(f"{'WAV PLAYBACK  ' if e.replaying else ''}Meteor: {e.tracker.meteors}   "
-                     f"Active tracks: {len(e.tracker.active)}   Impulse frames: {e.impulses}   Overruns: {e.overflows}")
+                     f"Short pings: {e.tracker.pings}   Active tracks: {len(e.tracker.active)}   "
+                     f"Impulse frames: {e.impulses}   Overruns: {e.overflows}")
+        mv = e.meteor_view
+        if mv is not None:
+            if mv[0] < METEOR_MIN_COMMON_EL_DEG:
+                s.append(f"Meteor geometry: at 100 km the best common elevation is {mv[0]:+.1f}° "
+                         f"(GRAVES side {mv[1]:+.1f}°, beam {GRAVES_EL[0]:.0f}–{GRAVES_EL[1]:.0f}°). "
+                         f"GRAVES meteor echoes are unlikely at this station.")
+            else:
+                s.append(f"Meteor geometry: common view at 100 km, best elevation {mv[0]:+.1f}° "
+                         f"(GRAVES side {mv[1]:+.1f}°).")
         mi = e.moon_info
         if mi:
             s.append(f"Moon: {'visible' if mi['visible'] else 'below horizon'} (GRAVES el {mi['el_tx']:.0f}°, "
@@ -2430,7 +2485,7 @@ class App:
             tnow = e.disp.t_last or time.time()
             trs = [(tr.kind, tr.status, np.array(tr.pts if tr.pts else tr.raw), tr.id, tr.best(), tr.par)
                    for tr in e.tracker.all()
-                   if tr.t_last > tnow - W and (tr.pts or tr.kind == "METEOR")]
+                   if tr.t_last > tnow - W and (tr.pts or tr.kind in ("METEOR", "PING"))]
             preds = list(e.preds) if self.cfg.get("show_pred") else []
             mi = e.moon_info
         if self.im is None:
@@ -2467,8 +2522,9 @@ class App:
         show_pings = bool(self.cfg.get("show_pings"))
         for kind, status, pts, tid, best, par in trs:
             col = STATUS_COLORS.get(status, "#ffffff")
-            if kind == "METEOR":
-                self.overlay.append(ax.scatter(pts[:, 1], pts[:, 0] - tnow, s=8, c=col, marker="x", alpha=0.6))
+            if kind in ("METEOR", "PING"):
+                self.overlay.append(ax.scatter(pts[:, 1], pts[:, 0] - tnow, s=8, c=col,
+                                               marker="x" if kind == "METEOR" else "+", alpha=0.6))
                 continue
             if status not in LABELLED and par is None:
                 self.overlay += ax.plot(pts[:, 1], pts[:, 0] - tnow, ".", ms=2, color="#bbbbbb", alpha=0.7)
@@ -2502,7 +2558,7 @@ class App:
         e = self.engine
         with e.lock:
             show_pings = bool(self.cfg.get("show_pings"))
-            trs = [tr for tr in e.tracker.all() if tr.kind != "METEOR" and (tr.confirmed or tr.kind == "MOON")
+            trs = [tr for tr in e.tracker.all() if tr.kind not in ("METEOR", "PING") and (tr.confirmed or tr.kind == "MOON")
                    and (show_pings or tr.status not in ("SHORT", "TRACKING"))]
             self.tracks_by_id = {tr.id: tr for tr in e.tracker.all()}
         trs = sorted(trs, key=lambda x: -x.t0)[:150]
@@ -2650,7 +2706,7 @@ def _evaluate(eng, target_norad, label):
                 print(f"   -> {b['name']} [{b['norad']}] RMS {b['rms']:.1f} Hz offset {b['offset']:+.1f}")
     n_short = sum(1 for tr in trs if tr.status == "SHORT")
     par_ok = any(tr.par and abs(abs(tr.par[1]) - 45.0) < 4.0 for tr in trs)
-    print(f"Confirmed tracks: {len(trs)}  SHORT (unlabeled): {n_short}  meteor: {eng.tracker.meteors}  "
+    print(f"Confirmed tracks: {len(trs)}  SHORT (unlabeled): {n_short}  meteor: {eng.tracker.meteors}  short pings: {eng.tracker.pings}  "
           f"impulse frames: {eng.impulses}  false labels: {len(false_lab)}")
     for tr in false_lab:
         print("   FALSE LABEL:", describe_track(tr, by_id).split("\n")[0])

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.3 — 2026-12-14
+
+- Slope-aware tracking: until a new track has a measured Doppler rate, its gate allows up to 60 Hz/s. Short GRAVES pings near the zero-Doppler crossing often sweep 20–50 Hz/s; they were previously split into 2–5 point fragments and counted as meteors.
+- Short unconfirmed echoes that sweep faster than 8 Hz/s are now counted as **PING** (a satellite ping too brief to confirm) instead of **METEOR**. Meteors are reserved for flat, short bursts.
+- Added a meteor geometry check: the app computes the best common elevation of a 100 km point seen from both GRAVES and the receiver, and warns when GRAVES meteor echoes are unlikely at the station.
+- Recorded audio, 297 s on 2026-12-14 from KM69hu, same settings, no TLE catalog: confirmed satellite tracks 6 → 10 (all six earlier tracks unchanged, four steep pings recovered), meteor count 6 → 1, short pings 1, DSP and tracking time 0.6 s in both versions. Synthetic self-test passes; on a synthetic 8000-object catalog there were no wrong labels before or after.
 - Quieter launchers: `baslat.bat` and `run.sh` no longer show pip's version notice or the "script is not on PATH" warning, and install dependencies quietly.
 - `baslat.bat` stops with a clear message if dependency installation fails, and only keeps the window open when the app exits with an error.
 
