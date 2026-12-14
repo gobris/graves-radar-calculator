@@ -19,8 +19,8 @@ fi
 # shellcheck disable=SC1091
 . .venv/bin/activate
 echo "Checking dependencies..."
-python -m pip install --quiet --upgrade pip
-python -m pip install --quiet --upgrade -r requirements.txt
+python -m pip install --quiet --upgrade --disable-pip-version-check pip
+python -m pip install --quiet --upgrade --disable-pip-version-check --no-warn-script-location -r requirements.txt
 if ! python -c "import sounddevice" 2>/dev/null; then
     echo "WARNING: sounddevice could not be loaded. PortAudio may be missing (sudo apt install libportaudio2)."
 fi

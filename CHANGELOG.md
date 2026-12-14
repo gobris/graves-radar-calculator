@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Quieter launchers: `baslat.bat` and `run.sh` no longer show pip's version notice or the "script is not on PATH" warning, and install dependencies quietly.
+- `baslat.bat` stops with a clear message if dependency installation fails, and only keeps the window open when the app exits with an error.
+
 ## 1.2 — 2026-12-01
 
 - Added Linux support: `run.sh` launcher with a local virtual environment, platform file manager for **Open log folder**, a platform monospace font, `~/.config/GravesSatID/` (honouring `XDG_CONFIG_HOME`) for data, and Linux-specific audio and rotator hints.
