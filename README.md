@@ -89,7 +89,7 @@ Both lines show the next or current window independently, with UTC start and end
 
 The app can calibrate a rough radar cross section estimate from clear ISS matches. Treat it as an order-of-magnitude estimate because beam scanning and changing object orientation affect the return.
 
-On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`. On Linux the same files are stored under `~/.config/GravesSatID/` (or `$XDG_CONFIG_HOME/GravesSatID/`).
+On Windows, configuration, cached TLE data, WAV recordings and CSV results are stored under `%APPDATA%\GravesSatID\`. On Linux the same files are stored under `~/.config/GravesSatID/` (or `$XDG_CONFIG_HOME/GravesSatID/`). These files are outside the program folder, so extracting a newer ZIP or tar.gz keeps your settings. A saved Space-Track password is kept in Windows Credential Manager (or the system keyring) and never in `config.json`; the password field stays empty and the panel shows **Password saved** instead.
 
 ## Self-test
 

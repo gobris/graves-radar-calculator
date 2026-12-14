@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Settings survive updates and unplugged radios: an audio input or host API that is missing at startup no longer overwrites the saved choice, and the first start of a new version keeps a copy of the previous settings as `config.backup-<version>.json`.
+- The Space-Track panel shows whether a password is saved in the system credential store, and the log reports whether it was found at startup. The password field stays empty by design; the password is never written to `config.json`.
+
 ## 1.3 — 2026-12-14
 
 - Slope-aware tracking: until a new track has a measured Doppler rate, its gate allows up to 60 Hz/s. Short GRAVES pings near the zero-Doppler crossing often sweep 20–50 Hz/s; they were previously split into 2–5 point fragments and counted as meteors.

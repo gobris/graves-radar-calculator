@@ -142,11 +142,25 @@ DEFAULTS = {
 }
 
 
+def backup_config_on_upgrade(saved):
+    """Keep a copy of the settings written by a different app version before they are rewritten."""
+    old = str(saved.get("app_version", "unknown"))
+    if old == VERSION:
+        return
+    try:
+        dst = CONFIG_PATH.with_name(f"config.backup-{re.sub(r'[^0-9A-Za-z._-]', '_', old)}.json")
+        if not dst.exists():
+            dst.write_text(CONFIG_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def load_config():
     cfg = dict(DEFAULTS)
     try:
         if CONFIG_PATH.exists():
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            backup_config_on_upgrade(saved)
             if int(saved.get("cfg_ver", 1)) < 2:
                 for k in ("snr_thr_db", "rms_thr_hz", "max_offset_hz", "max_dt_s"):
                     saved.pop(k, None)
@@ -161,6 +175,7 @@ def save_config(cfg):
     try:
         APP_DIR.mkdir(parents=True, exist_ok=True)
         c = {k: v for k, v in cfg.items() if k != "spacetrack_pass"}
+        c["app_version"] = VERSION
         CONFIG_PATH.write_text(json.dumps(c, indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
@@ -1820,7 +1835,8 @@ class App:
         self.api_var = tk.StringVar(value=self.cfg.get("hostapi", DEFAULT_HOSTAPI))
         self.api_cb = ttk.Combobox(left, textvariable=self.api_var, width=18, state="readonly")
         self.api_cb.grid(row=r, column=1, sticky="w")
-        self.api_cb.bind("<<ComboboxSelected>>", lambda _: self.refresh_devices())
+        self.api_fallback = False
+        self.api_cb.bind("<<ComboboxSelected>>", lambda _: self.choose_hostapi())
         r += 1
         ttk.Label(left, text="Sample rate (Hz)").grid(row=r, column=0, sticky="w")
         self.fs_var = tk.StringVar(value=str(self.cfg["samplerate"]))
@@ -1883,6 +1899,10 @@ class App:
         self.st_save_button = ttk.Checkbutton(left, text="Remember Space-Track password",
                                              variable=self.st_save, command=self.forget_spacetrack_if_disabled)
         self.st_save_button.grid(row=r, column=0, columnspan=2, sticky="w")
+        r += 1
+        self.st_saved_var = tk.StringVar(value="")
+        self.st_saved_label = tk.Label(left, textvariable=self.st_saved_var, anchor="w")
+        self.st_saved_label.grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
         self.st_button = tk.Button(left, command=lambda: self.connect_spacetrack(force=True))
         self.st_button.grid(row=r, column=0, columnspan=2, sticky="w")
@@ -1996,6 +2016,7 @@ class App:
         self.rot_thread = None
         self.rot_retry = None
         self.update_catalog(False)
+        self.probe_saved_spacetrack()
         if self.st_save.get() and self.st_user.get().strip():
             self.connect_spacetrack()
         self.root.after(500, self.refresh_plot)
@@ -2024,8 +2045,12 @@ class App:
                 elif ev == "offset":
                     self.cfg["learned_offset"] = val
                     save_config(self.cfg)
+                elif ev == "st_saved":
+                    self.show_saved_spacetrack(val)
                 elif ev == "spacetrack":
                     user, connected, saved = val
+                    if saved:
+                        self.show_saved_spacetrack(True)
                     self.st_busy = False
                     self.st_save_button.configure(state="normal")
                     same = self.st_user.get().strip() == user and self.st_edit == self.st_attempt
@@ -2130,6 +2155,10 @@ class App:
         if self.info_var.get() != info:
             self.info_var.set(info)
 
+    def choose_hostapi(self):
+        self.api_fallback = False
+        self.refresh_devices()
+
     def refresh_devices(self):
         """List audio inputs. With a host API selected, only that API's inputs are shown, so on
         Windows the MME, DirectSound, WASAPI and WDM-KS copies of one device appear once."""
@@ -2141,8 +2170,10 @@ class App:
             self.api_cb["values"] = [ALL_HOSTAPIS] + used
             want_api = self.api_var.get() or DEFAULT_HOSTAPI
             if want_api != ALL_HOSTAPIS and want_api not in used:
+                # Show something usable now, but keep the saved choice (see read_form).
                 want_api = DEFAULT_HOSTAPI if DEFAULT_HOSTAPI in used else ALL_HOSTAPIS
                 self.api_var.set(want_api)
+                self.api_fallback = True
             self.dev_list = [(i, f"{i}: {d['name']} [{apis[d['hostapi']]}]")
                              for i, d in enumerate(devs) if d["max_input_channels"] > 0
                              and (want_api == ALL_HOSTAPIS or apis[d["hostapi"]] == want_api)]
@@ -2181,8 +2212,11 @@ class App:
         cfg["show_pings"] = bool(self.pings_var.get())
         cfg["record_wav"] = bool(self.rec_var.get())
         cfg["replay_speed"] = self.speed_var.get()
-        cfg["device"] = self.dev_var.get()
-        cfg["hostapi"] = self.api_var.get()
+        # A device or host API missing right now (radio unplugged, driver not ready) must not
+        # overwrite the saved choice.
+        cfg["device"] = self.dev_var.get() or self.cfg.get("device", "")
+        cfg["hostapi"] = (self.cfg.get("hostapi", DEFAULT_HOSTAPI) if self.api_fallback
+                          else self.api_var.get())
         cfg["spacetrack_user"] = self.st_user.get().strip()
         cfg["spacetrack_save"] = self.st_save.get()
         if cfg["audio_hi"] <= cfg["audio_lo"] + 200:
@@ -2323,12 +2357,42 @@ class App:
                                  activeforeground="white", disabledforeground="white",
                                  state="disabled" if checking or self.st_busy else "normal")
 
+    def show_saved_spacetrack(self, state):
+        """state: True saved, False not saved, None store unavailable or not used."""
+        store = "Windows Credential Manager" if IS_WIN else "system keyring"
+        if state is True:
+            self.st_saved_var.set(f"✓ Password saved in {store} (the field stays empty)")
+            self.st_saved_label.configure(fg="#176b36")
+        elif state is False:
+            self.st_saved_var.set(f"No saved password in {store}")
+            self.st_saved_label.configure(fg="#a12424")
+        else:
+            self.st_saved_var.set("")
+
+    def probe_saved_spacetrack(self):
+        user = self.st_user.get().strip()
+        if not (self.st_save.get() and user):
+            self.show_saved_spacetrack(None)
+            return
+
+        def probe():
+            try:
+                found = spacetrack_vault().get_password("GravesSatID.SpaceTrack", user) is not None
+                self.log(f"Space-Track: saved password {'found' if found else 'not found'} for {user} "
+                         f"in the system credential store")
+            except Exception:
+                found = None
+                self.log("Space-Track: system credential store unavailable; the password cannot be remembered")
+            self.engine.events.put(("st_saved", found))
+        threading.Thread(target=probe, daemon=True).start()
+
     def forget_spacetrack_if_disabled(self):
         if self.st_save.get():
             return
         user = self.st_account or self.cfg.get("spacetrack_user") or self.st_user.get().strip()
         self.cfg["spacetrack_save"] = False
         save_config(self.cfg)
+        self.show_saved_spacetrack(None)
         if not user:
             return
 
